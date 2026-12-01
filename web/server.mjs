@@ -18,6 +18,7 @@ import {SubtitleStore,SubtitleService} from './subtitles.mjs';
 import {UpdatePush} from './push.mjs';
 import {PlaybackJournal} from './playback-journal.mjs';
 import { SamsungTV } from './tv.mjs';
+import {YoutubeRemote,youtubeSettings} from './youtube.mjs';
 import { RemoteError, profile, shortcut } from './protocol.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +33,7 @@ export class Store {
       if (this.data.profile) this.data.profile = profile(this.data.profile);
       if (!Array.isArray(this.data.shortcuts) || this.data.shortcuts.length > 40) throw new Error('Invalid saved shortcuts.');
       this.data.shortcuts = this.data.shortcuts.map(shortcut);
+      if(this.data.youtube!=null)this.data.youtube=youtubeSettings(this.data.youtube);
     } catch (error) {
       if (error.code !== 'ENOENT') throw new Error('Cannot read helper settings. Back up and check '+this.file+'. '+error.message);
       this.data = {version:1,accessKey:randomBytes(32).toString('hex'),profile:null,pairing:null,shortcuts:[]};
@@ -62,7 +64,7 @@ async function body(request,limit=16384) {
   catch { throw new RemoteError('The request must contain a JSON object.'); }
 }
 const contentTypes = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.json':'application/json','.webmanifest':'application/manifest+json'};
-export function createHelper({store,tv = new SamsungTV(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,library=null,subtitles=null,push=null,tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true} = {}) {
+export function createHelper({store,tv = new SamsungTV(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,library=null,subtitles=null,push=null,youtube=new YoutubeRemote(store),tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true} = {}) {
   const hosts = new Set(['localhost','127.0.0.1',...addresses].map(host => host+':'+port));
   const rates = new Map();
   let discoveryJob=null,discoveryAt=0;
@@ -70,7 +72,7 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
     res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
     res.end(JSON.stringify(value));
   };
-  const state = () => ({notifications:push?{version:1}:null,subtitles:subtitles?.status()||null,installation:{secure:Boolean(tlsOptions),httpsPort:secureConfig?.port||null},profile:store.data.profile,shortcuts:store.data.shortcuts,paired:Boolean(store.data.pairing),autoReconnect:store.data.autoReconnect !== false,cast:cast?.snapshot()||{state:'idle'},catalog:catalog?{version:3}:null,library:library?.status()||null,...tv.snapshot()});
+  const state = () => ({youtube:youtube.status(),notifications:push?{version:1}:null,subtitles:subtitles?.status()||null,installation:{secure:Boolean(tlsOptions),httpsPort:secureConfig?.port||null},profile:store.data.profile,shortcuts:store.data.shortcuts,paired:Boolean(store.data.pairing),autoReconnect:store.data.autoReconnect !== false,cast:cast?.snapshot()||{state:'idle'},catalog:catalog?{version:3}:null,library:library?.status()||null,...tv.snapshot()});
   const protocol=tlsOptions?'https:':'http:';
   const handler=async (req,res) => {
     res.setHeader('Cache-Control','no-store');
@@ -129,6 +131,15 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
           throw new RemoteError('This notification action does not exist.',404);
         }
         switch(url.pathname) {
+          case '/api/youtube/link': {
+            const youtubeResult=await youtube.pair(input.code);return send(res,200,{...state(),youtubeResult});
+          }
+          case '/api/youtube/search': {
+            const youtubeResult=await youtube.search(input.text);return send(res,200,{...state(),youtubeResult});
+          }
+          case '/api/youtube/unlink':
+            if(input.confirm!==true)throw new RemoteError('Confirm forgetting the YouTube link.');
+            youtube.forget();return send(res,200,{...state(),youtubeResult:{message:'YouTube link removed from this helper.'}});
           case '/api/subtitles/settings':
             if(!subtitles)throw new RemoteError('Subtitle tools need a PC helper update after watching.',503);
             if(input.key&&!tlsOptions&&!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))throw new RemoteError('Open the secure app address or use this PC to save your API key.',403);
@@ -183,7 +194,7 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
           case '/api/profile': {
             const next=profile(input);
             const changed=store.data.profile?.address!==next.address;
-            if(changed)await cast?.close();
+            if(changed){youtube.cancel();await cast?.close();}
             store.update({profile:next,...(changed?{pairing:null,shortcuts:[]}:{})});
             tv.disconnect();
             if(input.connect === true) tv.connect();
@@ -199,6 +210,7 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
           case '/api/disconnect': tv.disconnect(); break;
           case '/api/forget':
             if(input.confirm !== true) throw new RemoteError('Confirm forgetting the TV pairing.');
+            youtube.forget();
             await cast?.close();store.update({pairing:null}); tv.disconnect('Pairing forgotten. Connect again and approve on the TV.'); break;
           case '/api/key':
             if(input.key === 'KEY_POWEROFF' && input.confirm !== true) throw new RemoteError('Confirm turning off the TV.');
@@ -248,7 +260,7 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
   };
   const server=tlsOptions?https.createServer(tlsOptions,handler):http.createServer(handler);
   server.requestTimeout=10000; server.headersTimeout=10000;
-  return {server,tv,hosts,state,cast,library};
+  return {server,tv,hosts,state,cast,library,youtube};
 }
 export async function start() {
   const directory=process.env.SWITKOBO_DATA_DIR || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(),'.local','share'),'SwitkoboRemote');
@@ -266,12 +278,12 @@ export async function start() {
   const catalog=new MovieCatalog(),library=new WatchLibrary(directory),subtitleStore=new SubtitleStore(directory,{envFile:path.join(here,'.env')}),subtitles=new SubtitleService(subtitleStore);
   let push=null;try{push=new UpdatePush(directory);}catch{console.warn('Update notifications are unavailable. Check notifications.json in the private helper data folder.');}
   const cast=new CastManager({store,port,addresses,library,subtitleStore,journal:new PlaybackJournal(directory),mediaKey:key=>helper.tv.key(key)});
-  const servers=[];let ready=false,networkTimer=null,closing=false;
-  const shutdown=()=>{closing=true;ready=false;clearInterval(networkTimer);push?.close();void cast.close();void catalog.close();helper.tv.disconnect();for(const server of servers)server.close();};
-  const helper=createHelper({store,port,addresses,cast,catalog,library,subtitles,push,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
+  const youtube=new YoutubeRemote(store),servers=[];let ready=false,networkTimer=null,closing=false;
+  const shutdown=()=>{closing=true;ready=false;clearInterval(networkTimer);youtube.cancel();push?.close();void cast.close();void catalog.close();helper.tv.disconnect();for(const server of servers)server.close();};
+  const helper=createHelper({store,port,addresses,cast,catalog,library,subtitles,push,youtube,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
   servers.push(helper.server);
   if(secure){
-    const secureHelper=createHelper({store,tv:helper.tv,cast,catalog,port:secure.port,addresses:addresses.filter(a=>secure.addresses.includes(a)),library,subtitles,push,tlsOptions:secure.tlsOptions,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
+    const secureHelper=createHelper({store,tv:helper.tv,cast,catalog,port:secure.port,addresses:addresses.filter(a=>secure.addresses.includes(a)),library,subtitles,push,youtube,tlsOptions:secure.tlsOptions,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
     servers.push(secureHelper.server);
   }
   try{

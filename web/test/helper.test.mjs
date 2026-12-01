@@ -176,7 +176,7 @@ test('discovery API requires access and shares a bounded scan across repeated re
 test('wake sends to the saved TV and reconnects without claiming TV approval',async t=>{
  let awakened=null;
  const {tv,store,sockets}=setup(t,{wakeTransport:async profile=>{awakened=profile;}});
- store.update({profile:{...store.data.profile,mac:'1C:AF:4A:13:2B:DE'}});
+ store.update({profile:{...store.data.profile,mac:'02:00:00:00:00:01'}});
  tv.connect();authorize(sockets[0]);tv.disconnect();
  await tv.wake();
  assert.equal(awakened.address,'192.168.0.20');
@@ -187,7 +187,7 @@ test('wake sends to the saved TV and reconnects without claiming TV approval',as
 test('a disconnect during wake prevents a late reconnection',async t=>{
  let release;
  const {tv,store,sockets}=setup(t,{wakeTransport:()=>new Promise(resolve=>{release=resolve;})});
- store.update({profile:{...store.data.profile,mac:'1C:AF:4A:13:2B:DE'}});
+ store.update({profile:{...store.data.profile,mac:'02:00:00:00:00:01'}});
  tv.connect();authorize(sockets[0]);
  const waking=tv.wake();tv.disconnect();release();await waking;
  assert.equal(tv.state,'disconnected');assert.equal(sockets.length,1);

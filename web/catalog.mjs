@@ -98,7 +98,7 @@ export class MovieCatalog{
   });
  }
  pageURL(item){
-  if(item.source==='aether'){if(!item.page)throw new RemoteError('This Aether result has no playable page. Search again or choose another source.',404);return item.page;}
+  if(item.source==='aether'){if(!item.page)throw new RemoteError('This result has no playable page. Search again or choose another server.',404);return item.page;}
   return item.source==='movy'?'https://www.movy.sx/'+item.type+'/'+item.id:'https://cinejoy.pk/'+(item.type==='tv'?'series':'movie')+'/'+item.id;
  }
  async loadDetailPage(item){

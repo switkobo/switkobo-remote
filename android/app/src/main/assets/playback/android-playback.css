@@ -1,0 +1,39 @@
+:root[data-android-playback] .movie-search-field {
+    display: none;
+}
+
+:root[data-android-playback] .movie-search-form .catalog-filters {
+    margin-top: 0;
+}
+
+:root[data-android-playback] #sheet-body select {
+    appearance: none;
+    padding-inline-end: 40px;
+    background: var(--surface) var(--android-select-chevron) no-repeat right 14px center / 18px 18px;
+    cursor: pointer;
+}
+
+:root[data-android-playback] {
+    --android-select-chevron: url('/icons/chevron-down.svg');
+}
+
+:root[data-android-playback][data-theme='dark'] {
+    --android-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c4c4c4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+:root[data-android-playback] #sheet-body .cast-subtitles select {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    min-height: 48px;
+    padding-block: 10px;
+    padding-inline-start: 12px;
+}
+
+:root[data-android-playback] #sheet-body .cast-subtitles label {
+    position: static !important;
+    width: auto;
+    height: auto;
+    margin: 0 0 6px;
+    clip: auto;
+}

@@ -245,7 +245,7 @@ for(const element of [$('#notice'),$('#sheet-notice')]){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const [element,state]of noticeStates)if(state.deadline&&Date.now()>=state.deadline)expireNotice(element);});
 function saveSnapshot(data){snapshot=data;helperOnline=true;lastPollError='';render();}
 async function request(path,data){
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),path.startsWith('catalog/')||path.startsWith('subtitles/')?55000:path==='launch'?20000:10000);
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),path.startsWith('catalog/')||path.startsWith('subtitles/')?55000:path.startsWith('youtube/')?35000:path==='launch'?20000:10000);
   try{
     const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+access,...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store'});
     let result;try{result=await response.json();}catch{throw new Error('The helper returned an unreadable response. Restart it on your PC.');}
@@ -256,6 +256,7 @@ async function request(path,data){
     return result;
   }catch(error){
     if(error.name==='AbortError'&&path.startsWith('catalog/'))throw new Error('Movie search took too long. Try again, or use a video link.');
+    if(error.name==='AbortError'&&path.startsWith('youtube/'))throw new Error('YouTube took too long. Check the TV before trying again.');
     if(error.name==='AbortError'||error instanceof TypeError){helperOnline=false;render();throw new Error('Cannot reach your PC. Keep it awake, run Start Remote, and connect this phone to the same Wi-Fi.');}
     throw error;
   }finally{clearTimeout(timer);}
@@ -280,6 +281,7 @@ function render(){
   window.refreshPickers?.();
   window.renderCast?.();
   window.renderUpdateNotifications?.();
+  window.renderYoutube?.();
   $('#access-screen').hidden=Boolean(access);
   $('#remote-screen').hidden=!access||view!=='remote';
   $('#settings-screen').hidden=!access||view!=='settings';
@@ -610,7 +612,7 @@ $('#power').onclick=()=>{
   confirmSheet('power','Turn off the TV?','After it disconnects, this same power button can send a wake request.','Turn off TV',button=>action('key',{key:'KEY_POWEROFF',confirm:true},button),'Power-off request sent.');
 };
 function sendKey(key,button=null){return action('key',{key:'KEY_'+key},button);}
-document.addEventListener('click',event=>{const button=event.target.closest('.key');if(button&&!button.disabled&&!button.closest('fieldset:disabled'))sendKey(button.dataset.key,button);});
+document.addEventListener('click',event=>{const button=event.target.closest('.key');if(button?.dataset.key&&!button.disabled&&!button.closest('fieldset:disabled'))sendKey(button.dataset.key,button);});
 function changeMode(next){if(mode===next)return;mode=next;storage.set('remote-mode',mode);render();animateUI(mode==='buttons'?$('#dpad'):$('#touchpad'),[{opacity:.55},{opacity:1}],motionTokens.content);}
 $('#mode-buttons').onclick=()=>changeMode('buttons');
 $('#mode-touchpad').onclick=()=>changeMode('touchpad');

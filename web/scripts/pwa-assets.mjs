@@ -4,7 +4,7 @@ const assets=['/','/index.html','/style.css','/app.js','/pwa.js','/updates.js','
 for(const folder of ['icons','brands','app-icons'])for(const name of(await fs.readdir(path.join(publicRoot,folder))).sort())if(name.endsWith('.svg')||name.endsWith('.png'))assets.push('/'+folder+'/'+name);
 const indexFile=path.join(publicRoot,'index.html'),workerFile=path.join(publicRoot,'service-worker.js'),normalizeIndex=s=>s.replace(/(<meta name="app-build" content=")[^"]*(">)/,'$1__APP_BUILD__$2');
 const index=normalizeIndex(await fs.readFile(indexFile,'utf8'));let worker=await fs.readFile(workerFile,'utf8');const hash=createHash('sha256');
-assets.push('/stick.js','/stick-controller.js','/volume.js','/notifications.js');
+assets.push('/stick.js','/stick-controller.js','/volume.js','/notifications.js','/youtube.js');
 for(const asset of assets){if(asset==='/app-version.json')continue;hash.update(asset==='/'||asset==='/index.html'?index:await fs.readFile(path.join(publicRoot,asset.slice(1))));}
 hash.update(worker.replace(/^const CACHE=.*;$/m,'const CACHE="BUILD";').replace(/^const ASSETS=.*;$/m,'const ASSETS=[];'));
 const version=hash.digest('hex').slice(0,12);

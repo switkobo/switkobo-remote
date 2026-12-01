@@ -1,0 +1,8 @@
+<network-security-config>
+    <!-- The app accepts cleartext only for validated private IPv4 destinations. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

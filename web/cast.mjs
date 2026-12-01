@@ -5,7 +5,7 @@ import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {randomBytes,createHash} from 'node:crypto';
 import {createMediaRelay} from './cast-relay.mjs';
-import {MovieSource,movieURL,vttToSrt} from './cast-source.mjs';
+import {MissingPlaylist,MovieSource,movieURL,vttToSrt} from './cast-source.mjs';
 import {localAddress,RemoteError} from './protocol.mjs';
 import {wakeTargets} from './wake.mjs';
 import {watchMedia} from './watch-library.mjs';
@@ -87,12 +87,25 @@ export class CastManager{
     this.trace=new PlaybackTrace();this.transition=null;this.rendition=null;this.abort=new AbortController();this.source=this.sourceFactory();this.player=this.playerFactory(address);this.address=address;this.local=local;
     this.data={...idle(),id,state:'loading',message:'Opening video…',subtitleStatus:'loading',busy:true};
     this.requestedQuality=quality;this.controlRequests=[];this.completedMediaBytes=0;this.lastDiagnosticWrite=0;this.auditControl('start',actor);
-    this.job=this.prepare(url,generation,quality).catch(error=>this.fail(error,generation));
+    const alternate=input.media&&media?.type==='tv'&&(['cinejoy','movy'].includes(media.provider))?
+      (media.provider==='movy'?'https://cinejoy.pk/watch/tv/':'https://www.movy.sx/tv/')+[media.id,media.season,media.episode].join('/'):null;
+    this.job=this.prepare(url,generation,quality,alternate).catch(error=>this.fail(error,generation));
   }
-  async prepare(url,generation,quality){
-    const source=this.source;
-    const trace=this.trace;
-    await source.open(url,{quality,position:this.resume?.position||0,signal:this.abort.signal,onTiming:e=>trace.sourcePhase(e),onDiagnostic:e=>trace.event(e),onFetch:e=>trace.fetched(e),onStage:message=>{if(generation===this.generation)this.data.message=message;},onSubtitles:()=>{if(generation===this.generation){this.syncSubtitles();this.data.subtitleStatus=source.subtitleStatus;}}});
+  async prepare(url,generation,quality,alternate){
+    const trace=this.trace,signal=this.abort.signal,positionHint=this.resume?.position||0;
+    let source=this.source,trying='';
+    const open=(page,playlistWaitMs)=>source.open(page,{quality,position:positionHint,signal,playlistWaitMs,onTiming:e=>trace.sourcePhase(e),onDiagnostic:e=>trace.event(e),onFetch:e=>trace.fetched(e),onStage:message=>{if(generation===this.generation)this.data.message=trying&&message==='Opening video…'?trying:message;},onSubtitles:()=>{if(generation===this.generation){this.syncSubtitles();this.data.subtitleStatus=source.subtitleStatus;}}});
+    try{await open(url,alternate?30000:75000);}
+    catch(error){
+      if(!alternate||!(error instanceof MissingPlaylist))throw error;
+      await source.close();
+      if(signal.aborted||generation!==this.generation)return;
+      this.data.message=trying=this.watch.provider==='movy'?'Trying Server 1 for this episode…':'Trying Server 2 for this episode…';
+      trace.event({event:'alternate-server'});
+      this.source=source=this.sourceFactory();
+      await open(alternate,45000);
+      if(generation===this.generation)this.watch=watchMedia(this.watch,alternate);
+    }
     if(generation!==this.generation)return;
     const preferences=this.subtitleStore?.get(this.subtitleKey());
     if((preferences?preferences.selected!=='off'&&!preferences.selected.startsWith('ext-'):Boolean(this.resume?.subtitleLabel)))await source.subtitlesReady;

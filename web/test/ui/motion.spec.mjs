@@ -13,7 +13,7 @@ test('sheet entry survives initial title focus while the native dialog stays unt
 });
 test('a picker can open during sheet entry with stationary hit targets and only an opacity transition',async({page})=>{
  await page.locator('#play-on-tv').click();await page.evaluate(()=>document.querySelector('#catalog-source-picker').click());await expect(page.getByRole('listbox',{name:'Search in',exact:true})).toBeVisible();await expect(page.locator('.picker-popup')).toHaveCSS('transform','none');await expect(page.locator('#sheet')).toHaveCSS('transform','none');
- const option=page.getByRole('option',{name:'Aether',exact:true}),box=await option.boundingBox();expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('[role="option"]')?.textContent,{x:box.x+box.width/2,y:box.y+box.height/2})).toBe('Aether');
+ const option=page.getByRole('option',{name:'Server 3',exact:true}),box=await option.boundingBox();expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('[role="option"]')?.textContent,{x:box.x+box.width/2,y:box.y+box.height/2})).toBe('Server 3');
  await option.click();await expect(page.locator('#catalog-source')).toHaveValue('aether');
  const events=await page.evaluate(()=>window.__motionEvents.filter(e=>/^picker-/.test(e.name)));expect(events.length).toBeGreaterThan(0);expect(events.every(e=>e.properties.every(p=>p==='opacity'))).toBe(true);
 });

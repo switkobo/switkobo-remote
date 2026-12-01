@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="TV Remote">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="application-name" content="TV Remote">
-<meta name="app-build" content="240224fed04e">
+<meta name="app-build" content="92b6670e8338">
 <title>TV Remote</title>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="apple-touch-icon" sizes="180x180" href="/app-icons/tv-remote-apple-180.png">
@@ -24,6 +24,7 @@
 <script src="/movies.js" defer></script>
 <script src="/library.js" defer></script>
 <script src="/subtitles.js" defer></script>
+<script src="/youtube.js" defer></script>
 <script src="/pwa.js" defer></script>
 <script src="/updates.js" defer></script>
 <script src="/notifications.js" defer></script>
@@ -70,7 +71,10 @@
         <div class="primary-navigation">
       <button class="icon-button mute key requires-tv" data-key="MUTE" aria-label="Mute" disabled><img src="/icons/volume-x.svg" alt=""></button>
         <div class="segmented" role="group" aria-label="Navigation mode"><button id="mode-buttons" aria-label="Navigation stick" aria-pressed="true"><img src="/icons/joystick.svg" alt=""></button><button id="mode-touchpad" aria-label="Touchpad" aria-pressed="false"><img src="/icons/hand.svg" alt=""></button><button id="more" aria-label="More controls">123</button></div>
-          <fieldset class="rocker volume-rocker requires-tv" aria-label="Volume" disabled><button class="key" data-key="VOLUP" aria-label="Volume up"><img src="/icons/plus.svg" alt=""></button><span>VOL</span><button class="key" data-key="VOLDOWN" aria-label="Volume down"><img src="/icons/minus.svg" alt=""></button></fieldset>
+          <div class="volume-controls">
+            <fieldset class="rocker volume-rocker requires-tv" aria-label="Volume" disabled><button class="key" data-key="VOLUP" aria-label="Volume up"><img src="/icons/plus.svg" alt=""></button><span>VOL</span><button class="key" data-key="VOLDOWN" aria-label="Volume down"><img src="/icons/minus.svg" alt=""></button></fieldset>
+            <button id="youtube-search" class="key youtube-control" aria-label="YouTube search"><img src="/icons/keyboard.svg" alt=""><span>Search</span></button>
+          </div>
           <div class="navigation-cluster">
         <fieldset class="dpad requires-tv" id="dpad" disabled aria-label="Directional controls" aria-describedby="stick-help">
           <button class="up key" data-key="UP" aria-label="Up"><img src="/icons/chevron-up.svg" alt=""></button>

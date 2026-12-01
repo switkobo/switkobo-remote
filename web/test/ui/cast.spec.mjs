@@ -32,7 +32,7 @@ test('playback sheets fit narrow screens and honor both color schemes',async({pa
 });
 
 test('Cinejoy home pages explain the required link while movie and direct HLS links can start playback',async({page})=>{
- await page.locator('#play-on-tv').click();await page.locator('#catalog-paste').click();await page.getByLabel('Video link',{exact:true}).fill('https://cinejoy.pk/');await page.locator('#cast-start').click();await expect(page.locator('#sheet-notice')).toContainText('rather than its home page');
+ await page.locator('#play-on-tv').click();await page.locator('#catalog-paste').click();await page.getByLabel('Video link',{exact:true}).fill('https://cinejoy.pk/');await page.locator('#cast-start').click();await expect(page.locator('#sheet-notice')).toContainText('home page');
  await page.getByLabel('Video link',{exact:true}).fill('https://cinejoy.pk/movie/157336');const cinejoy=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#cast-start').click();expect((await cinejoy).postDataJSON().url).toBe('https://cinejoy.pk/movie/157336');await expect(page.locator('#cast-title')).toHaveText('Interstellar');await page.locator('#cast-stop').click();
  await page.getByLabel('Video link',{exact:true}).fill('https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8');await page.locator('#cast-start').click();await expect(page.getByRole('button',{name:'Pause movie',exact:true})).toBeEnabled();
 });

@@ -10,6 +10,7 @@ import {WatchLibrary,watchMedia} from '../watch-library.mjs';
 import {recommend} from '../catalog-discovery.mjs';
 import {SubtitleStore,SubtitleService} from '../subtitles.mjs';
 import {UpdatePush} from '../push.mjs';
+import {YoutubeRemote} from '../youtube.mjs';
 let subtitleFailure=false,legacySubtitles=false;
 const uiPort=Number(process.env.REMOTE_UI_PORT||48866);
 const testBuild=JSON.parse(readFileSync(new URL('../public/app-version.json',import.meta.url),'utf8')).version;let release=testBuild,brokenUpdate=false;
@@ -41,7 +42,16 @@ const catalog={
  async browse({source='aether',type='all',history=[]}={}){const items=[{id:'157336',source,type:'movie',title:'Interstellar',year:'2014',rating:{source:'tmdb',value:8.64,votes:12345},synopsis:'A team of explorers travel beyond this galaxy.',genres:[878,18],poster:true,...(source==='aether'?{page:'https://aether.st/media/tmdb-movie-157336-interstellar'}:{})},{id:'1',source,type:'movie',title:'New horizons',year:'2026',rating:{source:'tmdb',value:7.25,votes:3},synopsis:'A new science fiction film.',genres:[878],poster:false,...(source==='aether'?{page:'https://aether.st/media/tmdb-movie-1-new-horizons'}:{})},{id:'1396',source,type:'tv',title:'Breaking Bad',year:'2008',rating:{source:'tmdb',value:9.1,votes:42},synopsis:'An ordinary life changes.',genres:[18],poster:true,...(source==='aether'?{page:'https://aether.st/media/tmdb-tv-1396-breaking-bad'}:{})},{id:'2',source,type:'movie',title:'Recent comedy fixture',year:'2026',genres:[35],poster:false},{id:'3',source,type:'movie',title:'Classic comedy fixture',year:'2000',genres:[35],poster:false},{id:'4',source,type:'movie',title:'Another comedy fixture',year:'2001',genres:[35],poster:false}].filter(i=>type==='all'||i.type===type),r=recommend(items,history);return {source,type,popular:items,recent:items.filter(i=>i.year==='2026'),recommended:r.items,recommendationBasis:r.basis};},
  async poster(){return {image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='};}
 };
-const helper=createHelper({store,tv,cast,catalog,library,push,subtitles:subtitleService,port:uiPort,addresses:[],addressProvider:()=>['192.168.0.151'],discover:async()=>[{name:"Living room",address:"192.168.0.21",model:"Samsung Q65B",mac:""}]});
+const youtube=new YoutubeRemote(store,{wait:async()=>{},poll:async(_query,signal)=>new Promise(resolve=>signal.addEventListener('abort',()=>resolve({code:410,body:''}),{once:true})),request:async(endpoint,form)=>{
+ if(endpoint==='/pairing/get_screen')return form.pairing_code==='123456789012'?{code:200,body:JSON.stringify({screen:{screenId:'test-screen-private',name:'YouTube on TV'}})}:{code:400,body:'Invalid TV code'};
+ if(endpoint.endsWith('get_lounge_token_batch'))return {code:200,body:JSON.stringify({screens:[{screenId:'test-screen-private',loungeToken:'test-token-private'}]})};
+ if(endpoint.endsWith('get_screen_availability'))return {code:200,body:JSON.stringify({screens:[{status:'online'}]})};
+ if(form.device){const frame=JSON.stringify([[0,['c','test-session','',8]],[1,['S','test-gsession']]]);return {code:200,body:frame.length+'\n'+frame};}
+ if(form.req0_text==='error')return {code:503,body:'Private error fixture'};
+ if(form.req0_status==='COMPLETED')commands.push({youtube:form.req0_text});
+ return {code:200,body:'6\n[1,1,0]'};
+}});
+const helper=createHelper({store,tv,cast,catalog,library,push,youtube,subtitles:subtitleService,port:uiPort,addresses:[],addressProvider:()=>['192.168.0.151'],discover:async()=>[{name:"Living room",address:"192.168.0.21",model:"Samsung Q65B",mac:""}]});
 const listener=helper.server.listeners('request')[0];helper.server.removeAllListeners('request');
 helper.server.on('request',(req,res)=>{
  const requestURL=new URL(req.url,'http://127.0.0.1');
@@ -55,6 +65,7 @@ helper.server.on('request',(req,res)=>{
  if(brokenUpdate&&requestURL.pathname==='/icons/tv.svg'){res.writeHead(503).end();return;}
  if(req.url==='/__test/launcher'){res.setHeader('Content-Type','text/html');res.end(testLauncher);return;}
  if(req.url==='/__test/reset'){
+   youtube.cancel();store.update({youtube:null});
    pushEvents=[];pushFailure=false;push.data.subscriptions=[];push.save();
    void cast.close();subtitleFailure=false;legacySubtitles=false;try{unlinkSync(path.join(directory,'.env'));}catch{}subtitleStore.data={version:1,key:'',language:'en',entries:{}};subtitleService.cache.clear();subtitleService.results.clear();holdMovie=false;release=testBuild;brokenUpdate=false;starts=[];library.entries.clear();library.suppressed.clear();library.save();status='connected';message='';commands=[];apps=[];loadingApps=false;appStatus='unknown';unavailableApps=false;
    store.update({profile:{name:'Samsung Q65B',address:'192.168.0.20',mac:''},shortcuts:[],pairing:null,autoReconnect:true});
@@ -62,7 +73,7 @@ helper.server.on('request',(req,res)=>{
  }
  if(req.url==='/__test/unconfigured'){store.update({profile:null,pairing:null});status='disconnected';res.end('ok');return;}
  if(req.url==='/__test/denied'){status='failed';message='The TV declined this remote. Reconnect and select Allow.';res.end('ok');return;}
- if(req.url==='/__test/wake-ready'){store.update({profile:{...store.data.profile,mac:'1C:AF:4A:13:2B:DE'}});res.end('ok');return;}
+ if(req.url==='/__test/wake-ready'){store.update({profile:{...store.data.profile,mac:'02:00:00:00:00:01'}});res.end('ok');return;}
  if(req.url==='/__test/paired'){store.update({pairing:{token:'test-pairing'}});res.end('ok');return;}
  if(req.url==='/__test/apps-unavailable'){unavailableApps=true;res.end('ok');return;}
  if(req.url==='/__test/reconnecting'){status='reconnecting';message='Waiting for your TV. The remote will reconnect when it is reachable.';res.end('ok');return;}

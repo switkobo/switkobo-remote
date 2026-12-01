@@ -16,12 +16,12 @@ test('wake repeats magic packets to broadcast and unicast, then closes every soc
   send(packet,port,address,cb){assert.equal(this.broadcast,true);sent.push({packet,port,address});queueMicrotask(()=>cb(null));}
   close(){this.closed=true;}
  }
- await sendWake({address:'192.168.0.123',mac:'1C:AF:4A:13:2B:DE'},{interfaces,pause:async()=>{},socketFactory:()=>{const s=new Socket();sockets.push(s);return s;}});
+ await sendWake({address:'192.168.0.123',mac:'02:00:00:00:00:01'},{interfaces,pause:async()=>{},socketFactory:()=>{const s=new Socket();sockets.push(s);return s;}});
  assert.equal(sent.length,4);assert.equal(sent.filter(s=>s.address==='192.168.0.255').length,2);
- for(const s of sent){assert.equal(s.port,9);assert.equal(s.packet.length,102);assert.equal(s.packet.subarray(6,12).toString('hex'),'1caf4a132bde');}
+ for(const s of sent){assert.equal(s.port,9);assert.equal(s.packet.length,102);assert.equal(s.packet.subarray(6,12).toString('hex'),'020000000001');}
  assert.ok(sockets.every(s=>s.closed));
 });
 test('wake reports total transport failure rather than claiming a request was sent',async()=>{
  class Socket extends EventEmitter{bind(){queueMicrotask(()=>this.emit('error',new Error('blocked')));}close(){}}
- await assert.rejects(sendWake({address:'192.168.0.123',mac:'1C:AF:4A:13:2B:DE'},{interfaces,pause:async()=>{},socketFactory:()=>new Socket()}),/Could not send/);
+ await assert.rejects(sendWake({address:'192.168.0.123',mac:'02:00:00:00:00:01'},{interfaces,pause:async()=>{},socketFactory:()=>new Socket()}),/Could not send/);
 });

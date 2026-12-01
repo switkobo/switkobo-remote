@@ -3,16 +3,20 @@ import {lookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
 import {RemoteError} from './protocol.mjs';
 
+export class MissingPlaylist extends RemoteError {
+  constructor(){super('The video page opened but did not return a playable stream. Try another server.',502);}
+}
+
 export function movieURL(value){
  let url;try{url=new URL(typeof value==='string'?value.trim():'');}catch{throw new RemoteError('Paste a complete HTTPS video page or video link.');}
  if(url.protocol!=='https:'||url.username||url.password||url.port||url.href.length>4096||url.hostname.startsWith('[')||!url.hostname.includes('.')||/\.(local|localhost|lan|internal)$/i.test(url.hostname)||(isIP(url.hostname)&&!publicIP(url.hostname)))throw new RemoteError('Use a public HTTPS video link. Local addresses and sign-in credentials are not accepted.');
  if(['movy.sx','www.movy.sx'].includes(url.hostname)){
-  if(!/^\/(?:movie\/[1-9]\d{0,9}|tv\/[1-9]\d{0,9}\/\d{1,3}\/[1-9]\d{0,3})\/?$/.test(url.pathname))throw new RemoteError('Open a movie or choose an episode on Movy and copy its page link.');
+  if(!/^\/(?:movie\/[1-9]\d{0,9}|tv\/[1-9]\d{0,9}\/\d{1,3}\/[1-9]\d{0,3})\/?$/.test(url.pathname))throw new RemoteError('Open a movie or choose an episode and copy its page link.');
   return 'https://www.movy.sx'+url.pathname.replace(/\/$/,'')+'?play=true';
  }
- if(['cinejoy.pk','www.cinejoy.pk'].includes(url.hostname)&&!/^\/(?:movie\/[1-9]\d*(?:-[^/]*)?|watch\/(?:movie\/[1-9]\d*|tv\/[1-9]\d*\/\d{1,3}\/[1-9]\d*))\/?$/.test(url.pathname))throw new RemoteError('Open a movie or episode on Cinejoy and copy that page link, rather than its home page.');
+ if(['cinejoy.pk','www.cinejoy.pk'].includes(url.hostname)&&!/^\/(?:movie\/[1-9]\d*(?:-[^/]*)?|watch\/(?:movie\/[1-9]\d*|tv\/[1-9]\d*\/\d{1,3}\/[1-9]\d*))\/?$/.test(url.pathname))throw new RemoteError('Open a movie or episode and copy its page link, rather than the site’s home page.');
  if(['cinejoy.pk','www.cinejoy.pk'].includes(url.hostname)){const movie=url.pathname.match(/^\/movie\/([1-9]\d*)/);if(movie)return 'https://cinejoy.pk/watch/movie/'+movie[1];}
- if(url.hostname==='aether.st'&&!/^\/media\/tmdb-(?:movie-[1-9]\d{0,9}(?:-[^/]+)?|tv-[1-9]\d{0,9}(?:-[^/]+)?\/[1-9]\d{0,9}\/[1-9]\d{0,9})\/?$/.test(url.pathname))throw new RemoteError('Open a movie or choose an episode on Aether and copy its page link.');
+ if(url.hostname==='aether.st'&&!/^\/media\/tmdb-(?:movie-[1-9]\d{0,9}(?:-[^/]+)?|tv-[1-9]\d{0,9}(?:-[^/]+)?\/[1-9]\d{0,9}\/[1-9]\d{0,9})\/?$/.test(url.pathname))throw new RemoteError('Open a movie or choose an episode and copy its page link.');
  url.hash='';return url.href;
 }
 export function publicIP(ip){
@@ -107,7 +111,7 @@ export class MovieSource{
     if(this.closed)throw new RemoteError('The video session has ended.',409);
     return view;
   }
-  async open(value,{signal,onStage=()=>{},onSubtitles=()=>{},onTiming=()=>{},onDiagnostic=()=>{},onFetch=()=>{},position=0,quality=480}={}){
+  async open(value,{signal,onStage=()=>{},onSubtitles=()=>{},onTiming=()=>{},onDiagnostic=()=>{},onFetch=()=>{},position=0,quality=480,playlistWaitMs=75000}={}){
     this.onDiagnostic=onDiagnostic;this.onFetch=onFetch;const started=performance.now();let phaseStarted=started;
     const timing=phase=>{const now=performance.now();onTiming({phase,ms:Math.round(now-phaseStarted)});phaseStarted=now;};
     const url=movieURL(value);if(!await publicGuard()(url))throw new RemoteError('This address is not a reachable public HTTPS video page.');const {chromium}=await import('playwright');
@@ -147,7 +151,7 @@ export class MovieSource{
     await this.page.goto(url,{waitUntil:'domcontentloaded',timeout:30000}).catch(()=>{});
     timing('navigation');
     const isMovy=['movy.sx','www.movy.sx'].includes(new URL(url).hostname);
-    const end=Date.now()+75000;let qualityChosen=false,qualityAttempts=0,qualityWaitUntil=0,playClicks=0,lastPlay=0,selected,lastError;
+    const discoveryStarted=Date.now(),end=discoveryStarted+75000;let qualityChosen=false,qualityAttempts=0,qualityWaitUntil=0,playClicks=0,lastPlay=0,selected,lastError;
     while(Date.now()<end&&!this.closed){
       for(const frame of this.page.frames()){
         if(await frame.evaluate(()=>Boolean(window.__tvRemoteProtected)||[...document.querySelectorAll('video')].some(v=>v.mediaKeys)).catch(()=>false))throw new RemoteError('This website uses protected video playback, which is not supported.');
@@ -182,10 +186,14 @@ export class MovieSource{
           if(this.playlist)break;
         }catch(error){lastError=error;if(error instanceof RemoteError&&/Protected|codec|timelines/.test(error.message))throw error;}
       }
+      if(!candidates.length&&Date.now()-discoveryStarted>=playlistWaitMs)break;
       await this.page.waitForTimeout(500);
     }
     if(this.closed||signal?.aborted)throw new RemoteError('Playback cancelled.');
-    if(!this.playlist)throw lastError instanceof RemoteError?lastError:new RemoteError('No supported video was found on this page. Use the page with the video player, or a direct HLS video link. Sites requiring login or protected playback are not supported.');
+    if(!this.playlist){
+      if(!candidates.length)throw new MissingPlaylist();
+      throw lastError instanceof RemoteError?lastError:new RemoteError('The stream could not be read. Try another server or a direct HLS video link.');
+    }
     timing('source-discovery');
     for(const frame of this.page.frames()){
       await frame.locator('video').evaluateAll(videos=>videos.forEach(v=>{v.pause();for(const t of v.textTracks)t.mode='disabled';})).catch(()=>{});

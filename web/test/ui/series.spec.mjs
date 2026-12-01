@@ -5,7 +5,7 @@ test.beforeEach(async({page,request})=>{await request.get('/__test/reset');await
 test('searching another source keeps the typed title and discards stale results',async({page})=>{
  await page.getByLabel('Title',{exact:true}).fill('Breaking Bad');await page.locator('#movie-search-submit').click();await expect(page.locator('#movie-result-tv-1396')).toBeVisible();
  const searched=page.waitForRequest(r=>r.url().endsWith('/api/catalog/search')&&r.postDataJSON().source==='aether');await choose(page,'Search in','aether');expect((await searched).postDataJSON()).toMatchObject({query:'Breaking Bad',source:'aether',type:'all'});
- await expect(page.locator('#movie-search-status')).toContainText('Aether');await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Breaking Bad');await page.locator('#movie-result-tv-1396').click();await expect(page.locator('#movie-provider')).toHaveValue('aether');
+ await expect(page.locator('#movie-search-status')).toContainText('Server 3');await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Breaking Bad');await page.locator('#movie-result-tv-1396').click();await expect(page.locator('#movie-provider')).toHaveValue('aether');
 });
 test('selecting a season and episode sends that episode to the chosen source without earlier TV commands',async({page,request})=>{
  await choose(page,'Search in','aether');await choose(page,'Show','tv');await page.getByLabel('Title',{exact:true}).fill('Breaking Bad');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-tv-1396').click();

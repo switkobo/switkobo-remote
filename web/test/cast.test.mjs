@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {movieURL,publicIP,publicGuard,parsePlaylist,vttToSrt} from '../cast-source.mjs';
+import {MissingPlaylist,movieURL,publicIP,publicGuard,parsePlaylist,vttToSrt} from '../cast-source.mjs';
 import {CastManager,TVPlayer,seconds,xmlEscape} from '../cast.mjs';
 import {Store,createHelper} from '../server.mjs';import {mkdtempSync,rmSync} from 'node:fs';import os from 'node:os';import path from 'node:path';
 const playlist='#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:6,\n1.m4s\n#EXTINF:4,\n2.m4s\n#EXT-X-ENDLIST';
@@ -29,6 +29,31 @@ function fixture(t,{opening}={}){
  const cast=new CastManager({store,addresses:['192.168.0.10'],adapter:()=> '192.168.0.10',sourceFactory:()=>source,relayFactory:()=>({ready:Promise.resolve(),close(){}}),playerFactory:()=>player});
  t.after(()=>cast.close());return {cast,store,source,player,get loaded(){return loaded;},get closed(){return closed;},actions,setState(s,p=0){transport=s;time=p;}};
 }
+
+test('catalog episodes try the other server when discovery returns no playlist',async t=>{
+ const f=fixture(t),c=f.cast,calls=[];
+ const url='https://www.movy.sx/tv/249522/2/1';
+ let attempts=0;
+ c.sourceFactory=()=>{
+  const first=attempts++===0;
+  return {...f.source,open:async(page,options)=>{calls.push({page,quality:options.quality});if(first)throw new MissingPlaylist();}};
+ };
+ c.start({url,quality:720,media:{id:'249522',type:'tv',title:'Beast Games'}});await c.job;
+ assert.deepEqual(calls,[{page:url+'?play=true',quality:720},{page:'https://cinejoy.pk/watch/tv/249522/2/1',quality:720}]);
+ assert.equal(f.closed,1);assert.equal(f.loaded,1);assert.equal(c.watch.provider,'cinejoy');
+ assert.equal(c.snapshot().historyKey,'tv:249522:2:1');
+ assert.ok(c.snapshot().diagnostics.events.some(e=>e.event==='alternate-server'));
+});
+
+test('pasted links and other catalog startup errors keep the selected server',async t=>{
+ const f=fixture(t),c=f.cast,url='https://www.movy.sx/tv/249522/2/1';let attempts=0;
+ c.sourceFactory=()=>{attempts++;return {...f.source,open:async()=>{throw new MissingPlaylist();}};};
+ c.start({url,quality:720});await c.job;
+ assert.equal(attempts,1);assert.equal(c.snapshot().state,'error');
+ c.sourceFactory=()=>{attempts++;return {...f.source,open:async()=>{throw Error('Converter failed');}};};
+ c.start({url,quality:720,media:{id:'249522',type:'tv',title:'Beast Games'}});await c.job;
+ assert.equal(attempts,2);assert.equal(c.snapshot().state,'error');assert.equal(f.loaded,0);
+});
 
 test('quality changes warm a separate rendition, retain captions and pause state, and subsequent seeks use it',async t=>{
  const f=fixture(t),c=f.cast;f.source.quality=720;f.source.qualities=[480,720];let release,prepared,relaySources=[];

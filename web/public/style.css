@@ -213,6 +213,20 @@ dialog[open] { display: flex; flex-direction: column; }
 
 #sheet[data-kind="keyboard"] .context-note { padding: 0; background: transparent; margin-bottom: 12px; }
 #sheet[data-kind="keyboard"] textarea { min-height: 100px; }
+#sheet[data-kind="youtube"] .youtube-instructions{margin:0 0 20px;}
+#sheet[data-kind="youtube"] label{margin-top:0;}
+#sheet[data-kind="youtube"] .youtube-draft-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0;}
+#sheet[data-kind="youtube"] button.primary{background:var(--accent);color:var(--on-accent);box-shadow:none;}
+#sheet[data-kind="youtube"] button.primary:disabled{background:var(--segment);color:var(--muted);opacity:1;}
+#sheet[data-kind="youtube"] button.primary:disabled img{filter:var(--icon);opacity:.6;}
+#sheet[data-kind="youtube"] .youtube-draft-actions button{min-height:44px;padding:10px 6px;background:transparent;box-shadow:none;font-size:15px;}
+#sheet[data-kind="youtube"] .youtube-draft-actions img{width:20px;height:20px;}
+#sheet[data-kind="youtube"] .youtube-feedback{margin:16px 0 0;font-size:15px;line-height:1.5;overflow-wrap:anywhere;}
+#sheet[data-kind="youtube"] .youtube-feedback:empty{display:none;}
+#sheet[data-kind="youtube"] .youtube-open{margin-top:12px;}
+#sheet[data-kind="youtube"] .youtube-forget{display:flex;margin:16px auto 0;min-height:44px;background:transparent;box-shadow:none;font-size:14px;color:var(--muted);}
+#sheet[data-kind="youtube"] input:focus-visible{outline:none!important;box-shadow:inset 0 -2px var(--accent)!important;}
+:root[data-input-modality="pointer"] #sheet[data-kind="youtube"] input:focus-visible{box-shadow:none!important;}
 .typing-actions { grid-template-columns: 1fr 1fr; }
 .typing-actions button { min-width: 0; font-size: .9rem; }
 
@@ -283,9 +297,12 @@ dialog[data-closing]::backdrop { animation: backdrop-leave 180ms ease-in both; }
 
 /* The page canvas and browser chrome follow the selected appearance. */
 html { background-color: var(--bg); }
-.primary-navigation { row-gap: clamp(10px,2dvh,18px); }
+.primary-navigation { --control-gap:clamp(10px,2dvh,18px);row-gap:var(--control-gap); }
 .primary-navigation > .segmented { grid-column: 2; grid-row: 1; max-width: 100%; }
-.primary-navigation > .volume-rocker { grid-column: 1; grid-row: 2; }
+.primary-navigation > .volume-controls { grid-column: 1; grid-row: 2; display:flex;flex-direction:column;gap:var(--control-gap);height:var(--dial-size);min-width:0; }
+.volume-controls .volume-rocker { flex:1;width:100%;height:auto;align-self:stretch; }
+.controls .youtube-control { width:100%;height:52px;min-height:52px;flex:none;padding:6px 2px;flex-direction:column;gap:3px;border-radius:20px;font-size:11px;line-height:1.1;font-weight:500; }
+.controls .youtube-control img { width:20px;height:20px; }
 .primary-navigation > .navigation-cluster { grid-column: 2; grid-row: 2; }
 
 .quick-apps .brand-disneyplus { max-width: 70px; height: 34px; }
@@ -298,7 +315,7 @@ html { background-color: var(--bg); }
  .quick-apps button { min-height: 48px; height: 48px; padding: 6px 10px; }
  .quick-apps .brand-disneyplus { height: 30px; }
  .controls { gap: 8px; }
- .primary-navigation { row-gap: 8px; }
+ .primary-navigation { --control-gap:8px; }
  .primary-actions .key { min-height: 52px; padding: 10px; }
 }
 
@@ -322,7 +339,7 @@ html { background-color: var(--bg); }
 @keyframes toast-enter { from { opacity: 0; translate: 0 -6px; } to { opacity: 1; translate: 0 0; } }
 
 /* Mute sits directly above volume; Settings occupies the header action. */
-.primary-navigation > .mute { grid-column: 1; grid-row: 1; justify-self: center; }
+.primary-navigation > .mute { grid-column: 1; grid-row: 1; justify-self: center;align-self:end; }
 .header-settings img { width: 25px; height: 25px; }
 .shell:has(#remote-screen:not([hidden]) #configured:not([hidden])) { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 

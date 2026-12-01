@@ -20,6 +20,30 @@ If the phone cannot reach the helper, check that it is on the home network and t
 
 If the PC’s network address changes or the server certificate expires, rerun **Enable Secure Remote.cmd** and scan the updated connection QR. Routine renewal reuses the local CA. The installed app can open its interface offline, but TV control needs a connection to the helper and television.
 
+## YouTube typing and voice search
+
+Tap **Search** below Volume on the remote. On the TV, open YouTube's
+**Settings → Add a device** (or **Link with TV code**) and enter its 12-digit
+TV code in the remote. This is separate from Google Account sign-in and Samsung
+pairing. The helper saves the link once for that TV, so every phone using this
+helper can use it. **Forget YouTube link** removes that saved link from the PC.
+
+Keep YouTube open on the TV. Type a query or choose **Dictate**, review the
+words, then choose **Search on YouTube**. Enter on the phone keyboard also
+searches. The PC helper must stay running and both the PC and TV need internet.
+The helper uses YouTube's undocumented Lounge protocol, which can change.
+It keeps one YouTube control session alive between searches, including when you
+close the phone's search sheet. It reconnects on your next search if YouTube
+was closed or the channel expired. It does not sign in to a Google Account.
+
+Browser dictation needs a supported speech service and a secure app address.
+If it isn't available or microphone access is denied, tap the input and use the
+microphone on your phone's keyboard, or type normally. Dictation never submits
+automatically. Recognition uses the browser or phone's speech service; this
+helper does not record audio. Actual iPhone microphone behavior still needs
+checking on the device. YouTube's [TV-code guide](https://support.google.com/youtube/answer/7640706)
+explains where to find the code on different app versions.
+
 ## Play on TV
 
 Run **Setup Playback.cmd** on the PC to install the optional playback browser. Open **Play on TV** in the remote to search supported catalogs or use a compatible video link. Keep the PC awake until playback finishes. Only play media you’re authorized to access.

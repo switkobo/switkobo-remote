@@ -1,6 +1,7 @@
 'use strict';
 // Catalog browsing is independent of playback. Each title keeps source + type + ID.
-const sourceLabels={cinejoy:'Cinejoy',movy:'Movy',aether:'Aether'};
+const sourceLabels = {cinejoy: 'Server 1', movy: 'Server 2', aether: 'Server 3'};
+const sourceOptionsHTML = Object.entries(sourceLabels).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('');
 let searchSource=storage.get('remote-search-source')||'cinejoy',searchType=storage.get('remote-search-type')||'all';
 if(!sourceLabels[searchSource])searchSource='cinejoy';if(!['all','movie','tv'].includes(searchType))searchType='all';
 const catalogUI={mode:'search',draft:'',query:'',results:[],searched:false,busy:false,error:'',selected:null,detailBusy:false,detailError:'',scroll:0,revision:0,signature:'',searchSequence:0,detailSequence:0,episodeSequence:0,startBusy:false,resolveBusy:false,resolveSequence:0,pending:null,season:null,episode:null,episodes:[],episodesBusy:false,episodeError:''};
@@ -19,13 +20,13 @@ function movieRatingHTML(item,detail=false){
  return '<span class="movie-rating" role="img" aria-label="'+esc(movieRatingLabel(item))+'"><img src="/icons/star.svg" alt=""><span class="rating-number"><strong>'+r.value.toFixed(1)+'</strong><span class="rating-scale">/10</span></span><span class="rating-source">TMDB'+(detail&&item.type==='tv'?' series':'')+'</span>'+(detail?'<span class="rating-votes">'+new Intl.NumberFormat().format(r.votes)+' '+(r.votes===1?'vote':'votes')+'</span>':'')+'</span>';
 }
 function catalogSearchHTML(){
- return '<button id="catalog-current" class="catalog-current" hidden><img src="/icons/play.svg" alt=""><span></span><img src="/icons/chevron-right.svg" alt=""></button><form id="movie-search-form" class="movie-search-form" role="search"><label class="sr-only" for="movie-search">Title</label><div class="movie-search-field"><img src="/icons/search.svg" alt=""><input id="movie-search" type="search" placeholder="Search movies and series" autocomplete="off" maxlength="100" enterkeyhint="search" value="'+esc(catalogUI.draft)+'"><button id="movie-search-clear" type="button" aria-label="Clear title" hidden><img src="/icons/x.svg" alt=""></button><button id="movie-search-submit" type="submit" aria-label="Search titles"><img src="/icons/chevron-right.svg" alt=""></button></div><div class="catalog-filters"><div><label for="catalog-source">Search in</label><select id="catalog-source">'+Object.entries(sourceLabels).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('')+'</select></div><div><label for="catalog-type">Show</label><select id="catalog-type"><option value="all">All titles</option><option value="movie">Movies</option><option value="tv">Series</option></select></div></div></form><p id="catalog-upgrade-help" class="catalog-status" hidden>Restart the PC helper after watching to enable the new sources and series.</p><p id="movie-search-status" class="catalog-status" role="status"></p><div id="movie-results" class="movie-results" aria-label="Search results"></div>';
+ return '<button id="catalog-current" class="catalog-current" hidden><img src="/icons/play.svg" alt=""><span></span><img src="/icons/chevron-right.svg" alt=""></button><form id="movie-search-form" class="movie-search-form" role="search"><label class="sr-only" for="movie-search">Title</label><div class="movie-search-field"><img src="/icons/search.svg" alt=""><input id="movie-search" type="search" placeholder="Search movies and series" autocomplete="off" maxlength="100" enterkeyhint="search" value="'+esc(catalogUI.draft)+'"><button id="movie-search-clear" type="button" aria-label="Clear title" hidden><img src="/icons/x.svg" alt=""></button><button id="movie-search-submit" type="submit" aria-label="Search titles"><img src="/icons/chevron-right.svg" alt=""></button></div><div class="catalog-filters"><div><label for="catalog-source">Search in</label><select id="catalog-source">'+sourceOptionsHTML+'</select></div><div><label for="catalog-type">Show</label><select id="catalog-type"><option value="all">All titles</option><option value="movie">Movies</option><option value="tv">Series</option></select></div></div></form><p id="catalog-upgrade-help" class="catalog-status" hidden>Restart the PC helper after watching to enable the new sources and series.</p><p id="movie-search-status" class="catalog-status" role="status"></p><div id="movie-results" class="movie-results" aria-label="Search results"></div>';
 }
 function catalogDetailHTML(){
  const item=catalogUI.selected,tv=item.type==='tv';
  return '<button id="catalog-back" class="catalog-back"><img src="/icons/arrow-left.svg" alt="">'+esc(window.movieBackLabel?.()||'Back to results')+'</button><div class="movie-preview"><div class="movie-art" data-poster-key="'+esc(catalogKey(item))+'" data-size="large"><img class="poster-fallback" src="/icons/film.svg" alt=""></div><div class="movie-preview-heading"><h3>'+esc(item.title)+'</h3><p>'+esc(item.year||'Year unavailable')+' · '+(tv?'Series':'Movie')+'</p><div id="movie-rating">'+movieRatingHTML(item,true)+'</div></div></div><p id="movie-synopsis" class="movie-synopsis"></p><p id="movie-detail-error" class="catalog-status" role="status"></p>'+
  (tv?'<div class="episode-options"><div><label for="movie-season">Season</label><select id="movie-season"></select></div><div><label for="movie-episode">Episode</label><select id="movie-episode"></select></div></div><p id="movie-episode-help" class="catalog-status" role="status"></p><button id="movie-episodes-retry" class="secondary-action wide" hidden>Try loading episodes again</button>':'')+
- '<div class="movie-options"><div><label for="movie-provider">Play using</label><select id="movie-provider"><option value="cinejoy">Cinejoy</option><option value="movy">Movy</option><option value="aether">Aether</option></select></div><div><label for="movie-preview-quality">Quality</label><select id="movie-preview-quality"><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option></select></div></div><button id="movie-play" class="primary wide"><img src="/icons/play.svg" alt="">'+(tv?'Play episode on TV':'Play on TV')+'</button><p id="movie-play-help" class="cast-footnote"></p>';
+ '<div class="movie-options"><div><label for="movie-provider">Play using</label><select id="movie-provider">'+sourceOptionsHTML+'</select></div><div><label for="movie-preview-quality">Quality</label><select id="movie-preview-quality"><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option></select></div></div><button id="movie-play" class="primary wide"><img src="/icons/play.svg" alt="">'+(tv?'Play episode on TV':'Play on TV')+'</button><p id="movie-play-help" class="cast-footnote"></p>';
 }
 function syncOptions(select,options,value,empty){const html=options.length?options.map(i=>'<option value="'+esc(i.value)+'">'+esc(i.label)+'</option>').join(''):'<option value="">'+esc(empty)+'</option>';if(select.dataset.options!==html){select.innerHTML=html;select.dataset.options=html;}select.value=value===null?'':String(value);}
 window.renderCatalog=function(){
@@ -84,7 +85,7 @@ window.renderCatalog=function(){
    const help=$('#movie-episode-help');help.textContent=catalogUI.episodeError||(catalogUI.detailBusy?'Loading seasons…':catalogUI.episodesBusy?'Loading episodes…':!catalogUI.detailBusy&&!item.seasons?.length?'No seasons were supplied. Try another source.':'');help.hidden=!help.textContent;$('#movie-episodes-retry').hidden=!catalogUI.episodeError;
   }
   $('#movie-provider').disabled=catalogUI.startBusy||catalogUI.resolveBusy;$('#movie-preview-quality').disabled=catalogUI.resolveBusy;$('#movie-play').disabled=catalogUI.startBusy||catalogUI.resolveBusy||!tvEnabled()||(tv&&(catalogUI.detailBusy||catalogUI.episodesBusy||!catalogUI.episodes.some(e=>e.number===catalogUI.episode)));
-  const playLabel=catalogUI.resolveBusy?'Finding on Aether…':window.movieResumeLabel?.(item,catalogUI.season,catalogUI.episode)||(tv?'Play episode on TV':'Play on TV');if(!catalogUI.startBusy&&$('#movie-play').textContent!==playLabel)$('#movie-play').innerHTML='<img src="/icons/play.svg" alt="">'+playLabel;
+  const playLabel=catalogUI.resolveBusy?'Finding on '+sourceLabels[movieProvider]+'…':window.movieResumeLabel?.(item,catalogUI.season,catalogUI.episode)||(tv?'Play episode on TV':'Play on TV');if(!catalogUI.startBusy&&$('#movie-play').textContent!==playLabel)$('#movie-play').innerHTML='<img src="/icons/play.svg" alt="">'+playLabel;
   $('#movie-play-help').textContent=!helperOnline?'Keep your PC awake and the helper running.':!tvEnabled()?'Connect to your TV from the remote header before playing.':'Source availability can change. Keep your PC awake while watching.';
  }else if($('#movie-replace'))$('#movie-replace').disabled=catalogUI.startBusy||!tvEnabled();
  if(anchor?.isConnected&&Number.isFinite(anchorTop))$('#sheet-body').scrollTop+=anchor.getBoundingClientRect().top-anchorTop;
@@ -113,18 +114,18 @@ async function aetherPlaybackURL(item,season,episodeNumber,current){
  if(item.source!=='aether'){
   const data=await request('catalog/search',{query:item.title.slice(0,100),source:'aether',type:item.type});if(!current())return null;
   const match=data.results.find(i=>String(i.id)===String(item.id)&&i.type===item.type);
-  if(!match)throw Error('This title was not found on Aether. Try another playback source.');
+  if(!match)throw Error('This title was not found on '+sourceLabels.aether+'. Try another server.');
   target=match;
   if(item.type==='tv'||!target.page){target=await request('catalog/details',{id:match.id,source:'aether',type:item.type});if(!current())return null;}
  }
  if(item.source==='aether'&&!target.page){target=await request('catalog/details',catalogIdentity(item));if(!current())return null;}
- if(!target.page)throw Error('Aether did not provide a playable page for this title. Try again or choose another source.');
+ if(!target.page)throw Error(sourceLabels.aether+' did not provide a playable page for this title. Try again or choose another server.');
  if(item.type!=='tv')return target.page;
  const selectedSeason=target.seasons?.find(s=>s.number===season);
- if(!selectedSeason?.id)throw Error('This season is not available on Aether. Choose another playback source.');
+ if(!selectedSeason?.id)throw Error('This season is not available on '+sourceLabels.aether+'. Choose another server.');
  const episodes=item.source==='aether'?catalogUI.episodes:(await request('catalog/episodes',{id:item.id,source:'aether',type:'tv',season})).episodes;if(!current())return null;
  const selectedEpisode=episodes.find(e=>e.number===episodeNumber);
- if(!selectedEpisode?.id)throw Error('This episode is not available on Aether. Choose another playback source.');
+ if(!selectedEpisode?.id)throw Error('This episode is not available on '+sourceLabels.aether+'. Choose another server.');
  return target.page+'/'+selectedSeason.id+'/'+selectedEpisode.id;
 }
 async function playCatalogSelection(restart=false){
