@@ -13,6 +13,7 @@ test('pause, seek, subtitles and stop send authenticated session controls once',
  test.slow(browserName==='webkit','Multiple sequential remote actions and picker changes on mobile WebKit');
  await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await page.locator('#movie-play').click();await expect(page.getByRole('button',{name:'Pause movie',exact:true})).toBeEnabled();
  await page.getByRole('button',{name:'Pause movie',exact:true}).click();await expect(page.locator('#cast-status')).toHaveText('Paused');await page.getByRole('button',{name:'Resume movie',exact:true}).click();
+ await expect(page.locator('#cast-seek')).toBeEnabled();
  await page.locator('#cast-seek').evaluate(el=>{el.value='1200';el.dispatchEvent(new Event('input',{bubbles:true}));});await expect(page.locator('#cast-elapsed')).toHaveText('20:00');expect((await(await request.get('/__test/commands')).json()).filter(c=>c.cast==='seek')).toHaveLength(0);
  await page.locator('#cast-seek').dispatchEvent('change');await expect(page.locator('#cast-elapsed')).toHaveText('20:00');
  await choose(page,'Subtitles','0');await expect(page.locator('#cast-subtitle')).toHaveValue('0');

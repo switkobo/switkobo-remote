@@ -53,7 +53,10 @@ const youtube=new YoutubeRemote(store,{wait:async()=>{},poll:async(_query,signal
 }});
 const helper=createHelper({store,tv,cast,catalog,library,push,youtube,subtitles:subtitleService,port:uiPort,addresses:[],addressProvider:()=>['192.168.0.151'],discover:async()=>[{name:"Living room",address:"192.168.0.21",model:"Samsung Q65B",mac:""}]});
 const listener=helper.server.listeners('request')[0];helper.server.removeAllListeners('request');
+let restarting=false;
 helper.server.on('request',(req,res)=>{
+ if(req.url==='/__test/restarting'||req.url==='/__test/ready'){restarting=req.url==='/__test/restarting';res.end('ok');return;}
+ if(restarting&&req.url==='/api/state'){res.writeHead(503,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Starting'}));return;}
  const requestURL=new URL(req.url,'http://127.0.0.1');
  if(requestURL.pathname==='/__test/release'){const version=requestURL.searchParams.get('v');if(!/^[a-f0-9]{12}$/.test(version||'')){res.writeHead(400).end();return;}release=version;brokenUpdate=requestURL.searchParams.get('fail')==='1';res.end('ok');return;}
  if(requestURL.pathname==='/__test/push-events'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({events:pushEvents,registrations:push.data.subscriptions.length}));return;}
@@ -65,6 +68,7 @@ helper.server.on('request',(req,res)=>{
  if(brokenUpdate&&requestURL.pathname==='/icons/tv.svg'){res.writeHead(503).end();return;}
  if(req.url==='/__test/launcher'){res.setHeader('Content-Type','text/html');res.end(testLauncher);return;}
  if(req.url==='/__test/reset'){
+  restarting=false;
    youtube.cancel();store.update({youtube:null});
    pushEvents=[];pushFailure=false;push.data.subscriptions=[];push.save();
    void cast.close();subtitleFailure=false;legacySubtitles=false;try{unlinkSync(path.join(directory,'.env'));}catch{}subtitleStore.data={version:1,key:'',language:'en',entries:{}};subtitleService.cache.clear();subtitleService.results.clear();holdMovie=false;release=testBuild;brokenUpdate=false;starts=[];library.entries.clear();library.suppressed.clear();library.save();status='connected';message='';commands=[];apps=[];loadingApps=false;appStatus='unknown';unavailableApps=false;

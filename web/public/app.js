@@ -161,7 +161,7 @@ function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;'
 const themePreference=matchMedia('(prefers-color-scheme: light)');
 function syncBrowserTheme(){
   const light=document.documentElement.dataset.theme==='light'||(!document.documentElement.dataset.theme&&themePreference.matches);
-  $('meta[name="theme-color"]').content=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  $('meta[name="theme-color"]').content=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()||(light?'#f4f4f4':'#121212');
   $('meta[name="apple-mobile-web-app-status-bar-style"]').content=light?'default':'black';
 }
 function setTheme(value){

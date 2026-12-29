@@ -8,7 +8,7 @@ test('Aether is selectable for a Cinejoy movie and resolves its observed page be
 });
 
 test('a Movy series uses Aether season and episode IDs rather than the original source IDs',async({page})=>{
- await choose(page,'Search in','movy');await preview(page,'Breaking Bad');await choose(page,'Season','2');await choose(page,'Episode','2');
+ await choose(page,'Search in','movy');await preview(page,'Breaking Bad');await choose(page,'Season','2');await expect(page.locator('#movie-episode')).toContainText('Grilled');await choose(page,'Episode','2');
  await page.route('**/api/catalog/details',async route=>{const response=await route.fetch(),data=await response.json();if(route.request().postDataJSON().source==='aether')data.seasons=data.seasons.map(s=>({...s,id:String(990000+s.number)}));await route.fulfill({json:data});});
  await page.route('**/api/catalog/episodes',async route=>{const response=await route.fetch(),data=await response.json();if(route.request().postDataJSON().source==='aether')data.episodes=data.episodes.map(e=>({...e,id:String(880000+e.number)}));await route.fulfill({json:data});});
  await choose(page,'Play using','aether');const start=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#movie-play').click();expect((await start).postDataJSON().url).toBe('https://aether.st/media/tmdb-tv-1396-breaking-bad/990002/880002');

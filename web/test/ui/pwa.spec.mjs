@@ -37,12 +37,13 @@ test('home-screen assets and offline shell work without caching TV requests',asy
  await expect(page.locator('#connection-label')).toHaveText('Connected on your network');
  await expect(page.locator('.mute')).toBeEnabled();
 });
-test('a server restart recovers without a Wi-Fi change or manual refresh',async({page})=>{
- let down=true;
- await page.route('**/api/state',route=>down?route.fulfill({status:503,json:{error:'Starting'}}):route.continue());
- await expect(page.locator('#connection-label')).toHaveText('Reconnecting…');
- await expect(page.locator('.mute')).toBeDisabled();
- down=false;
+test('a server restart recovers without a Wi-Fi change or manual refresh',async({page,request})=>{
+ // Return a real 503 so service worker control cannot bypass route interception.
+ await request.get('/__test/restarting');
+ try{
+  await expect(page.locator('#connection-label')).toHaveText('Reconnecting…');
+  await expect(page.locator('.mute')).toBeDisabled();
+ }finally{await request.get('/__test/ready');}
  await expect(page.locator('#connection-label')).toHaveText('Connected on your network');
  await expect(page.locator('.mute')).toBeEnabled();
 });

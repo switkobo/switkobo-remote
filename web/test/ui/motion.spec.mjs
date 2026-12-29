@@ -52,10 +52,10 @@ test('movie navigation animates stable content surfaces through preview, saved-t
  before=await page.evaluate(()=>window.__motionEvents.filter(e=>e.name==='content-change').length);await page.evaluate(()=>poll());expect(await page.evaluate(()=>window.__motionEvents.filter(e=>e.name==='content-change').length)).toBe(before);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 
-test('navigation blends an inert outgoing screen, reverses on Back and cleans rapid replacements',async({page,request})=>{
+test('movie navigation fades an inert outgoing screen, returns on Back and cleans rapid replacements',async({page,request})=>{
  await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await expect(page.locator('#movie-result-157336')).toBeVisible();
- const forward=await page.evaluate(()=>{document.querySelector('#movie-result-157336').click();const ghost=document.querySelector('.screen-outgoing'),pane=document.querySelector('#library-page-content'),animation=pane.getAnimations().find(a=>a.id==='content-change');for(const a of document.getAnimations())if(['content-change','content-exit'].includes(a.id)){a.pause();a.currentTime=70;}return {frame:animation.effect.getKeyframes()[0].transform,ghost:Boolean(ghost),inert:ghost?.inert,ids:ghost?.querySelectorAll('[id]').length,hidden:ghost?.getAttribute('aria-hidden'),pointer:getComputedStyle(ghost).pointerEvents};});
- expect(forward).toMatchObject({frame:'translateX(24px)',ghost:true,inert:true,ids:0,hidden:'true',pointer:'none'});
+ const forward=await page.evaluate(()=>{document.querySelector('#movie-result-157336').click();const ghost=document.querySelector('.screen-outgoing'),pane=document.querySelector('#library-page-content'),animation=pane.getAnimations().find(a=>a.id==='content-change');for(const a of document.getAnimations())if(['content-change','content-exit'].includes(a.id)){a.pause();a.currentTime=70;}return {opacity:animation.effect.getKeyframes().map(f=>Number(f.opacity)),frame:animation.effect.getKeyframes()[0].transform,ghost:Boolean(ghost),inert:ghost?.inert,ids:ghost?.querySelectorAll('[id]').length,hidden:ghost?.getAttribute('aria-hidden'),pointer:getComputedStyle(ghost).pointerEvents};});
+ expect(forward).toMatchObject({frame:'none',opacity:[0,1],ghost:true,inert:true,ids:0,hidden:'true',pointer:'none'});
  const back=await page.evaluate(()=>{document.querySelector('#catalog-back').click();const pane=document.querySelector('#library-page-content');return {frame:pane.getAnimations().find(a=>a.id==='content-change').effect.getKeyframes()[0].transform,ghosts:document.querySelectorAll('.screen-outgoing').length,duplicateIDs:[...document.querySelectorAll('[id]')].map(e=>e.id).filter((id,i,ids)=>ids.indexOf(id)!==i)};});expect(back.frame).toBe('none');expect(back.ghosts).toBe(1);expect(back.duplicateIDs).toEqual([]);
  await expect(page.locator('.screen-outgoing')).toHaveCount(0);await expect(page.locator('#movie-search')).toHaveValue('Interstellar');expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
@@ -71,10 +71,10 @@ test('Settings and remote use directional transitions and remain responsive to r
  await page.emulateMedia({reducedMotion:'reduce'});await page.locator('#header-settings').click();await page.locator('#back-settings').click();expect(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
 });
 
-test('subtitle screens keep forward and back directions consistent without playback commands',async({page,request})=>{
+test('subtitle screens fade both ways without playback commands',async({page,request})=>{
  await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await page.locator('#movie-play').click();await expect(page.locator('#cast-toggle')).toBeEnabled();
  const step=async(selector)=>page.evaluate(selector=>{document.querySelector(selector).click();const pane=document.querySelector('#library-page-content');return pane.getAnimations().find(a=>a.id==='content-change')?.effect.getKeyframes()[0].transform;},selector);
- expect(await step('#cast-subtitle-tools')).toBe('none');expect(await step('#subtitle-find')).toBe('translateX(24px)');expect(await step('#subtitle-back')).toBe('none');expect(await step('#subtitle-back')).toBe('translateX(-24px)');await expect(page.locator('#cast-toggle')).toBeEnabled();await expect(page.locator('.screen-outgoing')).toHaveCount(0);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
+ expect(await step('#cast-subtitle-tools')).toBe('none');expect(await step('#subtitle-find')).toBe('none');expect(await step('#subtitle-back')).toBe('none');expect(await step('#subtitle-back')).toBe('none');await expect(page.locator('#cast-toggle')).toBeEnabled();await expect(page.locator('.screen-outgoing')).toHaveCount(0);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 
 test('shortcut editing uses the shared forward and back transition without changing saved apps',async({page,request})=>{
