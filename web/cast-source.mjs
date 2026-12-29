@@ -3,6 +3,7 @@ import {gunzipSync} from 'node:zlib';
 import {lookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
 import {RemoteError} from './protocol.mjs';
+import {audioSegmentAt} from './cast-playlist.mjs';
 
 export function providerRoute(u){
  let source,id,s,e;
@@ -125,16 +126,16 @@ export function vttToSrt(text,offset=0,delay=0){
 }
 
 // Requests stay in the isolated, normal player session. No copied credentials or security overrides.
-export async function browserBytes(frame,url,limit=16000000,timeout=30000){
+export async function browserBytes(frame,url,limit=16000000,timeout=30000,idleMs=timeout){
   let value;
-  try{value=await frame.evaluate(async({url,limit,timeout})=>{
+  try{value=await frame.evaluate(async({url,limit,timeout,idleMs})=>{
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
     const media=limit===16000000;
     let stalled,part,size=0,status=null,expected=null,etag,canResume=false;
     const chunks=[];
     const progress=()=>{
       clearTimeout(stalled);
-      if(media)stalled=setTimeout(()=>part.abort(),size?2200:5000);
+      if(media||idleMs<timeout)stalled=setTimeout(()=>part.abort(),Math.min(idleMs,media?(size?2200:5000):timeout));
     };
     try{
       for(let n=0;n<6;n++){
@@ -189,7 +190,7 @@ export async function browserBytes(frame,url,limit=16000000,timeout=30000){
       return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(new Blob(chunks));});
     }catch(error){const kind=controller.signal.aborted||part?.signal.aborted?'timeout':error.message==='too-large'?'too-large':error.message==='http'?'http':'network';throw Error('Source read details '+JSON.stringify({kind,status,bytesRead:size,expectedBytes:expected}));}
     finally{clearTimeout(timer);clearTimeout(stalled);}
-  },{url,limit,timeout});}
+  },{url,limit,timeout,idleMs});}
   catch(error){let details;try{details=JSON.parse(error.message.match(/Source read details (\{[^\n]+\})/)[1]);}catch{details={kind:/closed|detached|context.*destroyed/i.test(error.message)?'frame-closed':'network'};}
     const failure=Error(details.kind==='http'?'Source HTTP '+details.status:'Source read '+details.kind);failure.sourceKind=details.kind;failure.sourceStatus=details.kind==='http'?details.status:null;failure.sourceResponseStatus=details.status;failure.sourceBytesRead=details.bytesRead;failure.sourceExpectedBytes=details.expectedBytes;throw failure;
   }
@@ -211,7 +212,50 @@ export function subtitleEntries(data){
   }catch{return [];}
  }).sort((a,b)=>(/^en(g)?$/.test(a.lang)||/^English/i.test(a.label)?-1:/^en(g)?$/.test(b.lang)||/^English/i.test(b.label)?1:0)).slice(0,20);
 }
+export function manifestHeight(url){
+  const height=Number(new URL(url).pathname.match(/(?:^|\/)(?:s)?(\d{3,4})p(?:[\/._-]|$)/i)?.[1]);
+  return height>0&&height<=2160?height:null;
+}
 export class MovieSource{
+  // Shared by rendition views, keyed by segment rather than by session so a
+  // slow HD request doesn't make the newly selected lower stream look slow.
+  transfers=new Map();
+  pressure(position){
+    const now=performance.now();
+    let ahead=Infinity,slow=false;
+    for(const track of [this.playlist,this.audioPlaylist].filter(Boolean)){
+      const index=track===this.audioPlaylist?audioSegmentAt(track,position):Math.max(0,track.segments.findLastIndex(s=>s.start<=position));
+      let end=position;
+      for(const s of track.segments.slice(index,index+64)){
+        const transfer=this.transfers.get(s.url);
+        if(!this.cache.has(s.url)){
+          if(transfer&&(transfer.failed||(!transfer.done&&now-transfer.start>=Math.max(3000,s.duration*900))))slow=true;
+          break;
+        }
+        end=s.start+s.duration;
+      }
+      ahead=Math.min(ahead,end-position);
+    }
+    return {ahead,slow:slow&&ahead<12};
+  }
+  // Limit both the time and estimated byte footprint of each lookahead.
+  windowSize(track,index,seconds){
+    let bytes=0,count=0,time=0;
+    const estimate=this.cache.get(track.segments[index]?.url)?.length||0;
+    for(const s of track.segments.slice(index,index+64)){
+      const size=this.cache.get(s.url)?.length??estimate;
+      if(count>=2&&(time>=seconds||bytes+size>36000000))break;
+      bytes+=size;time+=s.duration;count++;
+    }
+    return count;
+  }
+  async reserve(index,seconds){
+    const pos=this.playlist.segments[index].start;
+    await Promise.all([this.playlist,this.audioPlaylist].filter(Boolean).map(track=>{
+      const start=track===this.audioPlaylist?audioSegmentAt(track,pos):index;
+      return this.bufferTrack(track,start,this.windowSize(track,start,seconds));
+    }));
+  }
   constructor({fetchBytes=browserBytes,onSubtitleEvent=()=>{}}={}){this.fetchBytes=fetchBytes;this.onSubtitleEvent=onSubtitleEvent;this.closed=false;this.cache=new Map();this.jobs=new Map();this.size=0;this.subtitles=[];}
   rememberMaster(master){
     this.renditions=new Map();
@@ -233,7 +277,7 @@ export class MovieSource{
     if(this.closed)throw new RemoteError('The video session has ended.',409);
     return view;
   }
-  async open(value,{signal,catalog,sharedBrowser,acquireBuffer,allowFallback=false,onFallback=()=>{},onStage=()=>{},onPlayerReady=()=>{},onSubtitles=()=>{},onTiming=()=>{},onDiagnostic=()=>{},onFetch=()=>{},position=0,quality=480}={}){
+  async open(value,{signal,catalog,sharedBrowser,acquireBuffer,allowFallback=false,onFallback=()=>{},onStage=()=>{},onPlayerReady=()=>{},onSubtitles=()=>{},onTiming=()=>{},onDiagnostic=()=>{},onFetch=()=>{},position=0,quality=480,inspectOnly=false,keepTracks=false}={}){
     this.onDiagnostic=onDiagnostic;this.onFetch=onFetch;const started=performance.now();let phaseStarted=started;
     const timing=phase=>{const now=performance.now();onTiming({phase,ms:Math.round(now-phaseStarted)});phaseStarted=now;};
     const url=movieURL(value);if(!await publicGuard()(url))throw new RemoteError('This address is not a reachable public HTTPS video page.');
@@ -332,13 +376,13 @@ export class MovieSource{
           if(master){
             const chosen=parseMaster(master.text,master.url,quality);this.frame=master.frame;
             const [videoBytes,audioBytes]=await Promise.all([playlistReads.read(this.frame,chosen.video.url),chosen.audio?playlistReads.read(this.frame,chosen.audio.url):null]);
-            this.playlist=parsePlaylist(videoBytes.toString('utf8'),chosen.video.url);this.quality=chosen.video.height||quality;
+            this.playlist=parsePlaylist(videoBytes.toString('utf8'),chosen.video.url);this.quality=chosen.video.height||null;
             if(chosen.audio){this.audioPlaylist=parsePlaylist(audioBytes.toString('utf8'),chosen.audio.url);if(Math.abs(this.audioPlaylist.duration-this.playlist.duration)>5)throw new RemoteError('The video and audio timelines do not match.');}
             selected=master;
             this.rememberMaster(master);
           }else{
             const wanted=inspected.findLast(x=>isMovy&&renditionMatches(x.url,quality)&&x.text.includes('#EXTINF:'))||inspected.findLast(x=>x.text.includes('#EXTINF:'));
-            if(wanted){this.playlist=parsePlaylist(wanted.text,wanted.url);this.frame=wanted.frame;this.quality=Number(wanted.url.match(/(?:s|\/)(\d{3,4})p/)?.[1])||quality;selected=wanted;this.renditions=new Map(inspected.filter(x=>x.frame===this.frame&&x.text.includes('#EXTINF:')).flatMap(x=>{const h=Number(x.url.match(/(?:s|\/)(\d{3,4})p/)?.[1]);return h>0&&h<=2160?[[h,{video:x.url,audio:null}]]:[];}));this.qualities=[...this.renditions.keys()].sort((a,b)=>a-b);}
+            if(wanted){this.playlist=parsePlaylist(wanted.text,wanted.url);this.frame=wanted.frame;this.quality=manifestHeight(wanted.url);selected=wanted;this.renditions=new Map(inspected.filter(x=>x.frame===this.frame&&x.text.includes('#EXTINF:')).flatMap(x=>{const h=Number(x.url.match(/(?:s|\/)(\d{3,4})p/)?.[1]);return h>0&&h<=2160?[[h,{video:x.url,audio:null}]]:[];}));this.qualities=[...this.renditions.keys()].sort((a,b)=>a-b);}
           }
           if(this.playlist)break;
         }catch(error){lastError=error;if(error instanceof RemoteError&&/Protected|codec|timelines/.test(error.message))throw error;}
@@ -348,7 +392,7 @@ export class MovieSource{
     observing=false;playlistReads.entries.clear();
     if(this.closed||signal?.aborted)throw new RemoteError('Playback cancelled.');
     if(!this.playlist)throw lastError instanceof RemoteError?lastError:new RemoteError('No supported video was found on this page. Choose another server. Sites requiring login or protected playback are not supported.');
-    timing('source-discovery');
+    timing('source-discovery');if(inspectOnly)return this;
     const [,rawTitle]=await Promise.all([
       Promise.all(this.page.frames().map(frame=>frame.locator('video').evaluateAll(videos=>videos.forEach(v=>{v.pause();for(const t of v.textTracks)t.mode='disabled';})).catch(()=>{}))),
       this.page.title()
@@ -358,6 +402,8 @@ export class MovieSource{
     const release=await acquireBuffer?.();
     try{signal?.throwIfAborted();await this.prepareStartup(position,allowFallback,onFallback,Boolean(acquireBuffer));}finally{release?.();}
     timing('initial-buffer');
+    // A server handoff reuses the active episode's tracks and timing.
+    if(keepTracks)return this;
     // Optional subtitle servers must not delay a movie with subtitles off.
     // A saved source-subtitle selection is awaited explicitly by CastManager.
     this.subtitleStatus='loading';
@@ -403,6 +449,7 @@ export class MovieSource{
     }finally{this.fastRetry=false;}
   }
   async prepareMedia(position=0,priming=false){
+    const measured=performance.now();
     const target=Number.isFinite(position)?Math.max(0,Math.min(position,this.playlist.duration-1)):0;
     const index=Math.max(0,this.playlist.segments.findLastIndex(s=>s.start<=target));
     // For transport streams the first segment is the format probe. Start its
@@ -418,7 +465,10 @@ export class MovieSource{
     if(this.playlist.init){if(!video.includes(Buffer.from('avc1'))||(!this.audioPlaylist&&!video.includes(Buffer.from('mp4a')))||['encv','enca','pssh'].some(t=>video.includes(Buffer.from(t))))throw new RemoteError('This video uses an unsupported codec or protected format.');}
     else if(video[0]!==0x47||video[188]!==0x47)throw new RemoteError('This video segment format is not supported.');
     if(audio&&(!audio.includes(Buffer.from('mp4a'))||['enca','pssh'].some(t=>audio.includes(Buffer.from(t)))))throw new RemoteError('This audio format is not supported.');
+    this.lookahead=120;
     if(!priming)await this.buffer(index,2);
+    const seconds=this.playlist.segments.slice(index,index+2).reduce((n,s)=>n+s.duration,0);
+    if(seconds)this.initialRatio=(performance.now()-measured)/(1000*seconds);
   }
   async waitForCaption(label){
     if(!label)return this.subtitlesReady;
@@ -492,14 +542,18 @@ export class MovieSource{
     if(this.cache.has(url)){const b=this.cache.get(url);this.cache.delete(url);this.cache.set(url,b);return b;}
     if(this.jobs.has(url))return this.jobs.get(url);
     const started=performance.now();
+    const transfer={start:started};
+    this.transfers.delete(url);this.transfers.set(url,transfer);
+    if(this.transfers.size>128)this.transfers.delete(this.transfers.keys().next().value);
     const job=this.fetchSegment(url).then(bytes=>{
+      transfer.done=true;
       if(this.closed)throw new RemoteError('The video session has ended.');
       this.onFetch?.({ms:performance.now()-started,bytes:bytes.length});
       this.cache.set(url,bytes);this.size+=bytes.length;
-      for(const [key,b] of this.cache){if(this.size<=48000000)break;this.cache.delete(key);this.size-=b.length;}
+      for(const [key,b] of this.cache){if(this.size<=96000000)break;this.cache.delete(key);this.size-=b.length;}
       return bytes;
     }).catch(error=>{if(this.closed)throw new RemoteError('The video session has ended.');const failure=new RemoteError('The video stream stopped responding. Stop playback and try again.');failure.retryable=['timeout','network','http'].includes(error.sourceKind);failure.sourceStatus=error.sourceStatus||Number(error.message?.match(/Source HTTP (\d+)/)?.[1])||null;if(error.sourceKind)this.onDiagnostic?.({event:'source-read-failed',kind:error.sourceKind,status:failure.sourceStatus,responseStatus:error.sourceResponseStatus,bytesRead:error.sourceBytesRead,expectedBytes:error.sourceExpectedBytes});this.onFetch?.({ms:performance.now()-started,status:failure.sourceStatus,failed:true});this.onDiagnostic?.({event:'source-http-failed',status:failure.sourceStatus});throw failure;}).finally(()=>this.jobs.delete(url));
-    this.jobs.set(url,job);return job;
+    job.catch(()=>{transfer.failed=true;});this.jobs.set(url,job);return job;
   }
   async fetchSegment(url,limit=16000000){
     for(let attempt=0;attempt<3;attempt++){
@@ -519,7 +573,7 @@ export class MovieSource{
   }
   async buffer(index,count=4){
     const jobs=[this.bufferTrack(this.playlist,index,count)];
-    if(this.audioPlaylist){const start=this.playlist.segments[Math.min(index,this.playlist.segments.length-1)]?.start||0;const audioIndex=Math.max(0,this.audioPlaylist.segments.findLastIndex(s=>s.start<=start));jobs.push(this.bufferTrack(this.audioPlaylist,audioIndex,count));}
+    if(this.audioPlaylist){const start=this.playlist.segments[Math.min(index,this.playlist.segments.length-1)]?.start||0;const audioIndex=audioSegmentAt(this.audioPlaylist,start);jobs.push(this.bufferTrack(this.audioPlaylist,audioIndex,count));}
     await Promise.all(jobs);
   }
   async prime(index,seconds=22){
@@ -536,20 +590,20 @@ export class MovieSource{
       await Promise.all(Array.from({length:workers},pump));
     };
     const jobs=[fill(this.playlist,index,3)];
-    if(this.audioPlaylist)jobs.push(fill(this.audioPlaylist,Math.max(0,this.audioPlaylist.segments.findLastIndex(s=>s.start<=start)),2));
+    if(this.audioPlaylist)jobs.push(fill(this.audioPlaylist,audioSegmentAt(this.audioPlaylist,start),2));
     await Promise.all(jobs);
   }
   async *trackStream(playlist,index){
     if(playlist.init)yield await this.read(playlist.init);
     const audio=playlist===this.audioPlaylist;
-    const limit=audio?2:3,budget=audio?5000000:24000000;
+    const limit=audio?2:3,budget=audio?5000000:36000000;
     const segments=playlist.segments,window=new Map();
     let head=index,next=index,bytes=0,active=0,stopped=false;
     // Refill on each completion, independently of FFmpeg's consumption rate.
     // A slow segment never blocks unrelated reads or changes output order.
     const fill=()=>{
-      while(!stopped&&!this.closed&&active<limit&&next<segments.length&&next-head<20){
-        if(next>head&&(bytes>=budget||segments[next].start-segments[head].start>=60))break;
+      while(!stopped&&!this.closed&&active<limit&&next<segments.length&&next-head<64){
+        if(next>head&&(bytes>=budget||segments[next].start-segments[head].start>=(this.lookahead||60)))break;
         const i=next++,slot={};window.set(i,slot);active++;
         slot.job=this.read(segments[i].url).catch(error=>{
           const status=error.sourceStatus;

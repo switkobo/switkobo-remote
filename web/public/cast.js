@@ -1,6 +1,12 @@
 'use strict';
 // Uses the existing authenticated connection and sheet; never stores source sessions in the PWA.
-let movieQuality=storage.get('remote-movie-quality')||'480';
+const nativePlayback=location.hostname==='appassets.androidplatform.net';
+let movieQuality='480',movieDraft='',castSubmitting=false;
+const supportsAutoQuality=()=>!nativePlayback;
+const qualityValue=value=>value==='auto'?'auto':Number(value);
+// The older helper and native WebView still require a numeric startup target.
+const startupQuality=()=>supportsAutoQuality()?'auto':480;
+const qualitySummary=id=>supportsAutoQuality()?'<div class="quality-summary" id="'+id+'"><span>Quality</span><strong>Auto</strong></div>':'';
 let castScreen='catalog',lastPlaybackOrigin='catalog';
 let castSheetSignature='',seekEditing=false,castReadySession=null,castPresentation=null,castPendingAction=null;
 window.rememberCastSelection=(selection,id)=>{const item=selection.presentation||selection.media||null;castPresentation={id,item,title:item?.title||(selection.title!=='the selected video'?selection.title:'')||''};};
@@ -83,7 +89,7 @@ $('#send-video').onclick=async()=>{
   job.id=id;
   for(let offset=0;offset<file.size;offset+=chunk){
    if(signal.aborted)throw Error('Transfer cancelled.');
-   const res=await fetch('/api/video/chunk',{method:'POST',headers:{Authorization:'Bearer '+access,'Content-Type':'application/octet-stream','X-Transfer':id,'X-Offset':String(offset)},body:file.slice(offset,offset+chunk),signal});
+   const res=await fetch('/api/video/chunk',{method:'POST',headers:{Authorization:'Bearer '+access,'Content-Type':'application/octet-stream','X-Transfer':id,'X-Offset':String(offset)},body:await file.slice(offset,offset+chunk).arrayBuffer(),signal});
    const result=await res.json();
    if(!res.ok)throw Error(result.error||'Unable to transfer video.');
    transferStatus('Keep this screen open. Sent '+Math.floor(result.offset/file.size*100)+'% transferred');
@@ -103,6 +109,8 @@ $('#send-video').onclick=async()=>{
   $('#sheet-body').inert=false;$('#movie-library-nav').inert=false;label.textContent='Choose video';deviceButton.disabled=false;deviceTransfer=null;deviceFile.value='';
  }
 };
+if(nativePlayback)deviceButton.hidden=true;
+$('#catalog-paste').onclick=()=>{resetFile();castScreen='link';castSheetSignature='';window.renderCast();};
 window.renderCast=function(){
   window.refreshPickers?.();
   const cast=snapshot?.cast||{state:'idle'},active=activeCast(),ready=['playing','paused'].includes(cast.state);if(ready)castReadySession=cast.id;
@@ -112,9 +120,24 @@ window.renderCast=function(){
   if(sheetKind!=='cast'||!sheet.open)return;
   if(castScreen==='episodes'&&guide){renderEpisodes();return;}
   if(!active&&castScreen==='player'&&(cast.state==='ended'||(cast.state==='stopped'&&cast.id===castReadySession))&&castSeries(cast)&&!catalogUI.startBusy){openEpisodes(castSeries(cast));return;}
-  if(!active&&castScreen==='player'){castScreen='catalog';if(lastPlaybackOrigin==='device'&&cast.state==='error')transferStatus(cast.message);if(cast.state==='error'&&lastPlaybackOrigin==='catalog')window.catalogPlaybackFailed?.(cast.message);}
+  if(!active&&castScreen==='player'){castScreen=lastPlaybackOrigin==='link'?'link':'catalog';if(lastPlaybackOrigin==='device'&&cast.state==='error')transferStatus(cast.message);if(cast.state==='error'&&lastPlaybackOrigin==='catalog')window.catalogPlaybackFailed?.(cast.message);}
   if(castScreen==='subtitles'){if(active){window.renderSubtitles?.();return;}castScreen='catalog';castSheetSignature='';}
   if(!deviceTransfer&&!confirmFile.hidden&&(castScreen!=='catalog'||catalogUI.mode!=='search'||libraryUI.page!=='search'))resetFile();
+  if(castScreen==='link'){
+    if(!$('#cast-form')){
+      $('#sheet-title').textContent='Use a video link';castSheetSignature='link';catalogUI.signature='';
+      $('#sheet-body').innerHTML='<button id="catalog-return" class="catalog-back"><img src="/icons/arrow-left.svg" alt="">Back to movies</button><p class="cast-intro">Paste the page link for the video you want to watch.</p><form id="cast-form" novalidate><label for="movie-link">Video link</label><input id="movie-link" name="movie" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="4096" value="'+esc(movieDraft)+'">'+qualitySummary('movie-quality')+'<p id="cast-form-message" class="help" role="status"></p><button id="cast-start" class="primary wide" type="submit"><img src="/icons/play.svg" alt="">Play on TV</button></form><p class="cast-footnote">'+(nativePlayback?'Keep your phone on the same Wi-Fi as the TV.':'Keep the remote server awake while watching.')+'</p>';
+      $('#catalog-return').onclick=()=>{castScreen='catalog';castSheetSignature='';window.renderCast();};
+      $('#movie-link').oninput=event=>{movieDraft=event.target.value;};
+      $('#cast-form').onsubmit=async event=>{
+        event.preventDefault();if(castSubmitting)return;castSubmitting=true;movieDraft=$('#movie-link').value;
+        try{await window.playVideoSelection({url:movieDraft,manual:true,quality:startupQuality(),title:'the selected video',origin:'link'},$('#cast-start'));}finally{castSubmitting=false;window.renderCast();}
+      };
+    }
+    $('#cast-start').disabled=castSubmitting||!helperOnline||!tvEnabled();
+    $('#cast-form-message').textContent=['error','stopped','ended'].includes(cast.state)?cast.message:'';
+    return;
+  }
   if(castScreen==='catalog'){window.renderCatalog?.();return;}
   const player=castScreen==='player'&&active,opening=player&&!ready&&castReadySession!==cast.id;
   if(!player)return;
@@ -167,10 +190,11 @@ window.renderCast=function(){
   if($('#cast-progress-warning')){$('#cast-progress-warning').textContent=snapshot.library?.warning||'';$('#cast-progress-warning').hidden=!snapshot.library?.warning;}
   const pending=castPendingAction?.id===cast.id?castPendingAction:null;
   const pendingMessage=pending?({server:'Preparing '+moviePlaybackLabels[pending.provider]+'…',pause:'Pausing…',play:'Resuming…',seek:'Seeking to '+castTime(pending.position)+'…',subtitle:'Changing subtitles…',quality:'Preparing '+pending.quality+'p video…',stop:'Stopping playback…'})[pending.action]:'';
-  const statusMessage=!helperOnline?reconnectText:pendingMessage||(cast.switchingTo?'Preparing '+moviePlaybackLabels[cast.switchingTo]+'…':'')||cast.transitionError||(cast.busy&&cast.message?cast.message:cast.state==='playing'?'Playing':cast.state==='paused'?'Paused':cast.message||'Preparing movie…');
+  const refilling=cast.state==='paused'&&Boolean(cast.message);
+  const statusMessage=!helperOnline?reconnectText:pendingMessage||(cast.switchingTo?'Preparing '+moviePlaybackLabels[cast.switchingTo]+'…':'')||cast.transitionError||((refilling||cast.busy)&&cast.message?cast.message:cast.state==='playing'?'Playing':cast.state==='paused'?'Paused':cast.message||'Preparing movie…');
   if($('#cast-status').textContent!==statusMessage)$('#cast-status').textContent=statusMessage;
   $('#cast-status').classList.toggle('sr-only',!opening&&statusMessage==='Playing');
-  $('#cast-status').classList.toggle('cast-loading',Boolean((!ready||pending||cast.busy)&&helperOnline&&!opening));
+  $('#cast-status').classList.toggle('cast-loading',Boolean((!ready||pending||cast.busy||refilling)&&helperOnline&&!opening));
   $('#cast-timeline').hidden=opening||!cast.title;
   $('#cast-stop').textContent=opening?'Cancel':'Stop playback';
   $('#cast-stop').disabled=!helperOnline||pending?.action==='stop'||$('#cast-stop').dataset.busy==='true';
@@ -181,7 +205,7 @@ window.renderCast=function(){
   $('#cast-toggle img').src='/icons/cinema-'+(cast.state==='paused'?'play':'pause')+'.svg';
   for(const el of [seek,$('#cast-toggle'),$('#cast-rewind'),$('#cast-forward')])el.disabled=!helperOnline||!ready||cast.busy||Boolean(pending)||el.dataset.busy==='true'||el!==$('#cast-toggle')&&!(cast.duration>0);
   const server=$('#cast-server');
-  $('#cast-server-row').hidden=!cast.provider||!!cast.deviceVideo;
+  $('#cast-server-row').hidden=nativePlayback||!cast.provider||!!cast.deviceVideo;
   if(cast.provider){
     const key=cast.provider+String(cast.automatic)+cast.subtitleMedia?.type;
     if(server.dataset.active!==key){
@@ -192,10 +216,10 @@ window.renderCast=function(){
     server.value=cast.provider;
     server.disabled=!ready||!helperOnline||cast.busy||Boolean(pending);
   }
-  const quality=$('#cast-quality'),qualities=cast.qualities?.length?cast.qualities:cast.quality?[cast.quality]:[],canAdapt=cast.canAdapt,autoOptions=(cast.autoOptions||[]).filter(h=>qualities.includes(h)&&qualities.includes(720)),qualitySignature=JSON.stringify([qualities,canAdapt,autoOptions]);
+  const quality=$('#cast-quality'),qualities=cast.qualities?.length?cast.qualities:cast.quality?[cast.quality]:[],canAdapt=!nativePlayback&&(cast.canAdapt||Boolean(cast.qualityMode)),autoOptions=(cast.autoOptions||[]).filter(h=>qualities.includes(h)&&qualities.includes(720)),qualitySignature=JSON.stringify([qualities,canAdapt,autoOptions]);
   if(quality.dataset.qualities!==qualitySignature){quality.dataset.qualities=qualitySignature;quality.innerHTML=(canAdapt?'<option value="auto">Auto up to 720p</option>':'')+autoOptions.map(h=>'<option value="auto'+h+'">Auto up to '+(h===2160?'4K':h+'p')+'</option>').join('')+qualities.map(h=>'<option value="'+Number(h)+'">'+Number(h)+'p'+(h===720?' HD':h===1080?' Full HD':h===2160?' 4K':'')+'</option>').join('');}
-  quality.value=cast.adaptive&&autoOptions.includes(cast.autoCeiling)?'auto'+cast.autoCeiling:cast.adaptive&&canAdapt?'auto':String(cast.quality||'');quality.disabled=!helperOnline||!ready||cast.busy||Boolean(pending)||qualities.length<2;
-  $('#cast-quality-help').textContent=!Array.isArray(cast.qualities)?'Restart the remote server to change quality while watching.':qualities.length>1?'Changing quality briefly reloads your video.':'This stream offers one video quality.';
+  quality.value=cast.adaptive&&autoOptions.includes(cast.autoCeiling)?'auto'+cast.autoCeiling:(cast.adaptive||cast.qualityMode==='auto')&&canAdapt?'auto':String(cast.quality||'');quality.disabled=!helperOnline||!ready||cast.busy||Boolean(pending)||qualities.length<2;
+  $('#cast-quality-help').textContent=!Array.isArray(cast.qualities)?'Restart the remote server to change quality while watching.':qualities.length>1?(quality.value.startsWith('auto')?'Auto adjusts to your connection.':'Locked at '+cast.quality+'p. Changing quality briefly reloads your video.'):'This stream offers one video quality.';
   const subtitles=$('#cast-subtitle'),tracks=cast.subtitles||[],trackSignature=JSON.stringify(tracks);
   if(subtitles.dataset.tracks!==trackSignature){subtitles.dataset.tracks=trackSignature;subtitles.innerHTML='<option value="off">Off</option>'+tracks.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.label)+'</option>').join('');}
   subtitles.value=pending?.action==='subtitle'?pending.subtitle:cast.subtitle||'off';subtitles.disabled=!helperOnline||!ready||cast.busy||Boolean(pending)||!tracks.length;

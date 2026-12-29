@@ -1,6 +1,6 @@
 # Contributing to TV Remote
 
-The project includes a web remote with a Windows helper and an Android app for Samsung TVs. The browser UI lives in `web/public/`. The Node.js helper, protocol, and playback modules live in `web/`. The Kotlin/Compose Android app lives in `android/` and bundles the shared playback UI during its build. Keep TV control usable without an account, ads, or a subscription.
+The project includes a web remote with a Windows or Pixel helper and an Android app for Samsung and LG webOS TVs. The browser UI lives in `web/public/`. The Node.js helper, protocol, and playback modules live in `web/`. The Kotlin/Compose Android app lives in `android/` and bundles the shared playback UI during its build. Keep TV control usable without an account, ads, or a subscription.
 
 From the repository root, run the following commands with Node.js 22 or newer.
 
@@ -12,7 +12,7 @@ npm test
 npm run test:ui
 ```
 
-The tests use simulated TVs and temporary data. The GitHub workflow runs these checks on Linux. Browser tests cover desktop Chromium and simulated iPhone and Android layouts.
+The TLS test uses the OpenSSL command line tool to generate an ephemeral identity. On Windows it also checks the standard Git for Windows installation. The tests use simulated TVs and temporary data. The GitHub workflow runs these checks on Linux. Browser tests cover desktop Chromium and simulated iPhone and Android layouts.
 
 For Android, use JDK 17, Android SDK 36 with build tools 36.0.0, and Gradle 8.13. From the repository root run:
 

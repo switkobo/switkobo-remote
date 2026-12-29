@@ -1,4 +1,11 @@
 import {RemoteError} from './protocol.mjs';
+// AAC boundaries can trail the matching video boundary by a few milliseconds.
+// Flooring the timestamp then starts the relay with a whole extra audio segment.
+export function audioSegmentAt(track,position){
+ const index=Math.max(0,track.segments.findLastIndex(s=>s.start<=position));
+ const next=track.segments[index+1];
+ return next&&next.start-position<=0.1&&next.start-position<position-track.segments[index].start?index+1:index;
+}
 export function mediaAddress(value,base){
  let u;try{u=new URL(value,base);}catch{throw new RemoteError('The video contains an invalid media address.');}
  if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>8192)throw new RemoteError('The video contains an unsupported media address.');return u.href;

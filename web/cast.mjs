@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {randomBytes,createHash} from 'node:crypto';
-import {createMediaRelay} from './cast-relay.mjs';
+import {findLGRenderer,tvDescriptionURL} from './renderer.mjs';
+import {createMediaRelay,transportGuard} from './cast-relay.mjs';
 import {MovieSource,movieURL,vttToSrt} from './cast-source.mjs';
 import {localAddress,RemoteError} from './protocol.mjs';
 import {wakeTargets} from './wake.mjs';
@@ -21,10 +22,14 @@ export function seconds(value){if(typeof value!=='string'||!/^\d{1,3}:\d{2}:\d{2
 export const timeText=value=>{const s=Math.max(0,Math.floor(value));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':');};
 
 export class TVPlayer{
-  constructor(address,{fetcher=fetch}={}){this.address=localAddress(address);this.fetcher=fetcher;}
+  constructor(address,{fetcher=fetch,brand='samsung',rendererDiscovery=findLGRenderer}={}){this.address=localAddress(address);this.fetcher=fetcher;this.brand=brand;this.rendererDiscovery=rendererDiscovery;}
   async soap(action,args={}){
+    if(!this.endpoint){
+      this.endpoint=this.brand==='lg'?await this.rendererDiscovery(this.address):'http://'+this.address+':9197/upnp/control/AVTransport1';
+      if(!tvDescriptionURL(this.endpoint,this.address)){this.endpoint=null;throw new RemoteError('The TV returned an invalid video receiver.',502);}
+    }
     const service='urn:schemas-upnp-org:service:AVTransport:1';
-    let response;try{response=await this.fetcher('http://'+this.address+':9197/upnp/control/AVTransport1',{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),headers:{'Content-Type':'text/xml; charset="utf-8"',SOAPAction:'"'+service+'#'+action+'"'},body:'<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:'+action+' xmlns:u="'+service+'"><InstanceID>0</InstanceID>'+Object.entries(args).map(([key,value])=>'<'+key+'>'+xmlEscape(value)+'</'+key+'>').join('')+'</u:'+action+'></s:Body></s:Envelope>'});}catch{const error=new RemoteError('The TV player did not respond. Check playback on the TV.');error.tvAction=action;error.noReply=true;throw error;}
+    let response;try{response=await this.fetcher(this.endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),headers:{'Content-Type':'text/xml; charset="utf-8"',SOAPAction:'"'+service+'#'+action+'"'},body:'<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:'+action+' xmlns:u="'+service+'"><InstanceID>0</InstanceID>'+Object.entries(args).map(([key,value])=>'<'+key+'>'+xmlEscape(value)+'</'+key+'>').join('')+'</u:'+action+'></s:Body></s:Envelope>'});}catch{const error=new RemoteError('The TV player did not respond. Check playback on the TV.');error.tvAction=action;error.noReply=true;throw error;}
     const reader=response.body.getReader();const chunks=[];let size=0;
     while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>65536){await reader.cancel();throw new RemoteError('The TV player returned an invalid response.');}chunks.push(value);}
     const text=Buffer.concat(chunks).toString();
@@ -41,9 +46,13 @@ export class TVPlayer{
     }
     if(!stopped)throw new RemoteError('The TV is still stopping the previous video. Try again.');
   }
-  async load({uri,title,duration,caption,previousURI,isCurrent=()=>true,onReady=()=>{}}){
+  async load({uri,title,duration,caption,previousURI,expectedTransport,isCurrent=()=>true,onReady=()=>{}}){
     const check=()=>{if(!isCurrent())throw new RemoteError('This playback session has ended.',409);};
     check();const current=await this.status();check();
+    if(expectedTransport&&(current.uri!==previousURI||current.transport!==expectedTransport)){
+      const error=new RemoteError('TV playback changed while preparing the stream.');
+      error.preservePlayback=true;throw error;
+    }
     if(previousURI&&current.uri&&current.uri!==previousURI&&current.uri!==uri)throw new RemoteError('Another video is now open on the TV.');
     if(['PLAYING','PAUSED_PLAYBACK','TRANSITIONING'].includes(current.transport)){
       await this.stopTransport(check);
@@ -83,7 +92,7 @@ async function removeCaptions(directory){
   }
 }
 export class CastManager{
-  constructor({store,port=48765,addresses=[],sourceFactory=()=>new MovieSource(),playerFactory=address=>new TVPlayer(address),adapter=address=>wakeTargets(address).map(t=>t.local).find(a=>addresses.includes(a)),spawnProcess=spawn,relayFactory=createMediaRelay,mediaKey=null,library=null,subtitleStore=null,journal=null,catalog=null}={}){
+  constructor({store,port=48765,addresses=[],sourceFactory=()=>new MovieSource(),playerFactory=address=>new TVPlayer(address,{brand:store.data.profile?.brand}),adapter=address=>wakeTargets(address).map(t=>t.local).find(a=>addresses.includes(a)),spawnProcess=spawn,relayFactory=createMediaRelay,mediaKey=null,library=null,subtitleStore=null,journal=null,catalog=null}={}){
     this.catalog=catalog;this.speeds=new Map();
     Object.assign(this,{store,port,addresses,sourceFactory,playerFactory,adapter,spawnProcess,relayFactory,mediaKey,library,subtitleStore,journal});this.data=idle();this.connections=new Set();this.generation=0;
   }
@@ -95,20 +104,47 @@ export class CastManager{
   syncSubtitles(){this.data.subtitles=this.source.subtitles.map(({id,label,origin='source',language='',release=''})=>({id,label,origin,language,release}));}
   addSubtitle(id,input){this.requireSession(id);if(!this.subtitleStore)throw new RemoteError('Subtitle storage is unavailable.',503);const track=this.subtitleStore.add(this.subtitleKey(),input);const saved=this.subtitleStore.get(this.subtitleKey()).tracks;this.source.subtitles=[...this.source.subtitles.filter(t=>!t.id.startsWith('ext-')),...saved];this.syncSubtitles();this.data.subtitleStatus='ready';return {id:track.id,label:track.label};}
   active(){return ['loading','buffering','playing','paused'].includes(this.data.state);}
+  async availableQualities(input){
+    const url=movieURL(input.url),media=watchMedia(input.media,url);
+    if(!media)throw new RemoteError('Choose a catalog title to check video quality.');
+    if(this.probe)throw new RemoteError('A quality check is already running. Try again shortly.',409);
+    const source=this.sourceFactory(),abort=new AbortController();
+    this.probe=abort;
+    let timer;
+    try{
+      await Promise.race([source.open(url,{signal:abort.signal,catalog:this.catalog,inspectOnly:true,playlistWaitMs:30000}),
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(new RemoteError('Quality check timed out. Use Auto or try another server.')),45000);})]);
+      return {qualities:[...new Set([...(source.qualities||[]),source.quality].filter(h=>[360,480,720,1080,2160].includes(h)))].sort((a,b)=>a-b)};
+    }finally{
+      clearTimeout(timer);abort.abort();this.probe=null;await source.close().catch(()=>{});
+    }
+  }
   start(input,{actor='client',localSource=null}={}){
-    const url=localSource?null:movieURL(input.url),quality=input.quality??480;
-    if(![480,720,1080].includes(quality))throw new RemoteError('Choose 480p, 720p or 1080p video quality.');
+    const url=localSource?null:movieURL(input.url),auto=!localSource&&(input.quality==null||input.quality==='auto'),quality=auto?(input.media?.title?720:480):input.quality??480;
+    if(![360,480,720,1080,2160].includes(quality))throw new RemoteError('Choose a supported video quality.');
     if(this.finishing||this.active())throw new RemoteError('Stop the current movie before opening another.',409);
     if(!this.store.data.profile)throw new RemoteError('Connect a TV first.');
     const address=this.store.data.profile.address,local=this.adapter(address);
     if(!local)throw new RemoteError('The remote server and TV need to be on the same home network.');
     const media=localSource?null:watchMedia(input.media,url),saved=media?this.library?.entries.get(media.key):null;
     if(media&&!media.posterURL&&saved?.media?.posterURL)media.posterURL=saved.media.posterURL;
+    const retry=this.data.state==='error'&&media&&media.key===this.watch?.key;
+    this.probe?.abort();
     this.watch=media;this.library?.begin(media);this.confirmed=null;this.freshCheckpoint=true;this.lastCheckpoint=0;this.checkpointFingerprint='';
     this.resume=input.restart?null:saved&&!saved.completed?saved:null;
+    // A short lead-in can avoid reopening the exact segment a TV rejected.
+    const lead=input.resumeLead??(retry?12:0);
+    this.progressFloor=0;
+    if(this.resume&&Number.isFinite(lead)&&lead>0){
+      this.progressFloor=this.resume.position;
+      this.resume={...this.resume,position:Math.max(0,this.resume.position-Math.min(15,lead))};
+    }
     const id=randomBytes(12).toString('hex'),generation=++this.generation;
+    this.recoveries=0;this.slowPolls=0;this.nextAdapt=0;this.pauseAfterLoad=false;
+    this.hold=null;this.nextHold=0;this.nextFallback=0;
+    this.stableFrom=null;this.nextUpgrade=0;this.fallbackPage=null;
     this.trace=new PlaybackTrace();this.transition=null;this.rendition=null;this.abort=new AbortController();this.race=media?.title&&input.manual!==true?new ProviderRace(this,media,quality):null;this.source=this.race?null:localSource||this.sourceFactory();this.player=this.playerFactory(address);this.address=address;this.local=local;
-    this.data={...idle(),id,deviceVideo:Boolean(localSource),state:'loading',message:'Opening video…',subtitleStatus:'loading',busy:true};
+    this.data={...idle(),id,qualityMode:auto?'auto':'manual',deviceVideo:Boolean(localSource),state:'loading',message:'Opening video…',subtitleStatus:'loading',busy:true};
     this.recoveryStart=Boolean(media&&input.manual===true&&input.recover===true&&quality===720);
     this.policy=new QualityPolicy();this.adjusting=false;this.requestedQuality=quality;this.controlRequests=[];this.completedMediaBytes=0;this.lastDiagnosticWrite=0;this.auditControl('start',actor);
     this.job=this.prepare(url,generation,quality).catch(error=>this.fail(error,generation));
@@ -141,7 +177,12 @@ export class CastManager{
     this.data.autoOptions=[1080,2160].filter(h=>source.renditions?.has(720)&&source.renditions.has(h));
     this.data.canAdapt=Boolean((this.race||this.recoveryStart)&&(source.renditions?.has(480)||source.renditions?.has(360))&&source.renditions.has(720));
     if(this.recoveryStart)this.data.fellBack=source.quality<quality;
-    this.data.adaptive=this.data.canAdapt&&quality===720;
+    this.data.adaptive=this.data.canAdapt&&quality===720&&(this.data.qualityMode==='auto'||this.recoveryStart||Boolean(this.race));
+    this.data.qualityMode=this.data.adaptive?'auto':this.data.qualityMode;
+    const media=this.watch;
+    this.fallbackPage=media&&['cinejoy','movy','shuttletv'].includes(media.provider)
+      ?routes(media,this.catalog)[media.provider==='cinejoy'?'movy':'cinejoy']():null;
+    const trace=this.trace;
     const preferences=this.subtitleStore?.get(this.subtitleKey());
     // A track carried between providers exists only for that session.
     // Resolve its language again after a restart instead of looking for a saved file.
@@ -152,12 +193,108 @@ export class CastManager{
     }
     if(generation!==this.generation)return;
     if(preferences)source.subtitles.push(...preferences.tracks.filter(t=>!source.subtitles.some(s=>s.id===t.id)));
-    Object.assign(this.data,{title:source.title,quality:source.quality||quality,duration:source.playlist.duration,subtitleStatus:source.subtitles.length?'ready':source.subtitleStatus||'unavailable'});this.syncSubtitles();
+    Object.assign(this.data,{title:source.title,quality:source.quality||null,duration:source.playlist.duration,subtitleStatus:source.subtitles.length?'ready':source.subtitleStatus||'unavailable'});this.syncSubtitles();
     const position=this.resume?Math.min(this.resume.position,Math.max(0,this.data.duration-1)):0,track=this.resume?.subtitleLabel?source.subtitles.find(s=>s.label.toLowerCase()===this.resume.subtitleLabel.toLowerCase()):null;
     const selected=preferences?(preferences.selected==='off'?'off':source.subtitles.find(t=>storedTrack?t.id===preferences.selected:preferences.sourceLabel&&t.label===preferences.sourceLabel)?.id||track?.id||'off'):track?.id||'off';
-    await this.loadAt(position,selected,generation,preferences?.delay||0);
+    let initial=source;
+    if(!this.race&&source.initialRatio>=0.9&&this.lowerQuality()){
+      this.data.message='Preparing a lower quality for this connection…';
+      try{initial=await this.prepareAutomaticQuality(this.lowerQuality(),position);}
+      catch{/* Keep the validated original if a variant is unavailable. */}
+      if(generation!==this.generation)return;
+      if(initial!==source)trace.event({event:'quality-downshift'});
+    }
+    if(!this.race&&(source.initialRatio>=0.5||initial.initialRatio>=0.5)){
+      this.data.message='Building a playback buffer…';
+      await this.buildReserve(initial,position,18);
+      if(generation!==this.generation)return;
+    }
+    await this.loadAt(position,selected,generation,preferences?.delay||0,'start',initial);
+    if(generation!==this.generation)return;
     if(generation!==this.generation)return;
     this.data.busy=false;this.startedAt=Date.now();
+  }
+  lowerQuality(){
+    if(this.data.qualityMode!=='auto'||!this.source?.prepareQuality)return null;
+    return this.snapshot().qualities.filter(q=>q<this.data.quality).at(-1);
+  }
+  upgradeTarget(pressure){
+    const position=this.data.position;
+    if(this.data.qualityMode!=='auto'||!this.data.quality||!this.source?.prepareQuality||!pressure||
+       pressure.slow||pressure.ahead<16||!this.connections.size||this.data.duration-position<60){
+      this.stableFrom=null;return null;
+    }
+    // Count seconds actually played. Pauses, seeks and a full buffer on a
+    // frozen receiver must never qualify as a sustained improvement.
+    this.stableFrom??=position;
+    if(position-this.stableFrom<45||Date.now()<this.nextUpgrade)return null;
+    return this.snapshot().qualities.find(q=>q>this.data.quality);
+  }
+  async prepareAutomaticQuality(quality,position){
+    // A failing alternate must not block the controls through all source retries.
+    let timer;
+    try{
+      return await Promise.race([this.source.prepareQuality(quality,position),
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(new RemoteError('Quality preparation timed out.')),10000);})]);
+    }finally{clearTimeout(timer);}
+  }
+  async buildReserve(source,position,seconds){
+    if(!source.reserve)return;
+    const index=Math.max(0,source.playlist.segments.findLastIndex(s=>s.start<=position));
+    // A slow speculative request must not indefinitely delay the handoff.
+    let timer;
+    try{
+      await Promise.race([source.reserve(index,seconds),new Promise(resolve=>{timer=setTimeout(resolve,8000);})]);
+    }catch{/* loadAt still checks the required segments. */}
+    finally{clearTimeout(timer);}
+  }
+  canRecover(){
+    return this.recoveries===0||(this.recoveries<3&&this.data.position-this.recoveryFrom>=45);
+  }
+  async adapt(generation,recover,upgrade=null){
+    const current=this.rendition,quality=upgrade||this.lowerQuality(),position=this.data.position;
+    this.stableFrom=null;this.nextUpgrade=Date.now()+90000;
+    if(!upgrade)this.nextAdapt=Date.now()+30000;
+    this.slowPolls=0;
+    if(recover)this.recoveries++;
+    this.data.busy=true;
+    this.data.message=recover?'Reconnecting video…':'Preparing '+quality+'p for this connection…';
+    let next=current;
+    try{
+      if(quality){
+        try{next=await this.prepareAutomaticQuality(quality,position);}
+        catch{if(!recover)return;}
+      }
+      if(generation!==this.generation)return;
+      // Only commit an upgrade if the candidate downloads with headroom.
+      if(upgrade&&(!(next.initialRatio<0.6)||current.pressure(position).slow))return;
+      const leadIn=Math.max(0,position-12);
+      await this.buildReserve(next,recover?leadIn:position,recover?36:14);
+      if(generation!==this.generation)return;
+      const status=await this.player.status();
+      if(generation!==this.generation||status.uri!==this.uri)return;
+      // The stream can run dry while its replacement is downloading.
+      if(!upgrade&&!recover&&status.transport==='STOPPED'&&this.canRecover()&&!this.connections.size&&
+         this.disconnectedAt&&Date.now()-this.disconnectedAt<20000){
+        recover=true;this.recoveries++;
+      }
+      if(status.transport!==(recover?'STOPPED':'PLAYING'))return;
+      const at=recover?leadIn:Number.isFinite(status.time)?this.offset+status.time:position;
+      if(at>=next.playlist.duration-8)return;
+      if(upgrade){
+        if(!this.connections.size||current.pressure(at).ahead<12||!(next.pressure?.(at).ahead>=10))return;
+      }else if(!recover&&current.pressure(at).ahead>=16)return;
+      if(next!==current)this.trace.event({event:upgrade?'quality-upshift':'quality-downshift'});
+      if(recover)this.trace.event({event:'stream-recovery'});
+      await this.loadAt(at,this.data.subtitle,generation,this.data.subtitleDelay||0,recover?'recovery':'adaptive',next);
+    }catch(error){
+      if(generation===this.generation&&!error.preservePlayback&&this.data.state==='buffering')await this.fail(error,generation);
+    }finally{
+      if(generation===this.generation){
+        this.data.busy=false;
+        if(this.data.state==='playing')this.data.message='';
+      }
+    }
   }
   async loadAt(position,subtitle,generation=this.generation,delay=this.data.subtitleDelay||0,kind='start',source=this.rendition||this.source,trace=this.trace){
     const row=trace?.begin(kind),transitionStarted=performance.now();let phaseStarted=transitionStarted;
@@ -189,7 +326,7 @@ export class CastManager{
     }catch(error){
       relay?.close();if(this.preparingRelay===relay)this.preparingRelay=null;
       if(directory){await removeCaptions(directory);directory=null;}
-      if(generation===this.generation&&previousURI){
+      if(generation===this.generation&&previousURI&&kind!=='recovery'){
         Object.assign(this.data,{state:previousState,position:previousPosition,message:'',transitionError:'Could not prepare that change. Your current video was kept '+(previousState==='paused'?'paused.':'playing.')+' Try again.'});
         error.preservePlayback=true;
       }
@@ -197,17 +334,36 @@ export class CastManager{
     }
     try{
       if(generation!==this.generation)return;
-      await this.player.load({uri,title:this.data.title,duration:this.data.duration-offset,caption:null,previousURI,isCurrent:()=>generation===this.generation,onReady:()=>{
+      const expectedTransport=kind==='adaptive'?'PLAYING':kind==='recovery'?'STOPPED':kind==='failover'?'PAUSED_PLAYBACK':kind==='server'?(previousState==='paused'?'PAUSED_PLAYBACK':'PLAYING'):undefined;
+      await this.player.load({uri,title:this.data.title,duration:this.data.duration-offset,caption:null,previousURI,expectedTransport,isCurrent:()=>generation===this.generation,onReady:()=>{
         if(generation!==this.generation)throw new RemoteError('This playback session has ended.',409);
         if(relay.closed)throw new RemoteError('The replacement converter stopped before the video was ready.');
         // TVPlayer invokes this only after the receiver has confirmed STOPPED.
         this.stopStreams();
+        if(kind==='failover'){
+          const previous=this.source;this.race?.close();this.race=null;this.policy=new QualityPolicy();
+          this.source=source;this.watch=this.hold.media;this.hold.candidate=null;
+          this.data.playbackProvider=this.watch.provider;
+          this.fallbackPage=null;this.progressFloor=Math.max(this.progressFloor,previousPosition);
+          this.trace.event({event:'alternate-server'});void previous.close().catch(()=>{});
+        }
+        this.clearHold();
+        this.disconnectedAt=0;this.starvedAt=0;this.rejectedAt=0;this.slowPolls=0;this.stableFrom=null;
+        if(kind==='recovery')this.progressFloor=Math.max(this.progressFloor,previousPosition);
+        if(kind==='seek')this.progressFloor=0;
+        if(kind==='recovery'||kind==='seek')this.recoveryFrom=offset;
+        if(kind==='quality')this.data.qualityMode='manual';
         Object.assign(this,{token,index,offset,uri,captionText,subtitleDirectory:directory,warmRelay:relay,rendition:source});Object.assign(this.data,{quality:source.quality||this.data.quality,duration:source.playlist.duration});if(kind==='quality')this.requestedQuality=source.quality;if(this.preparingRelay===relay)this.preparingRelay=null;committed=true;
       }});
       if(generation!==this.generation)return;
       phase('handoffMs');this.transition={row,started:transitionStarted,trace};
-      this.data.subtitle=subtitle;this.data.subtitleDelay=delay;this.startedAt=Date.now();this.data.message='Waiting for the TV player…';
+      this.data.subtitle=subtitle;this.data.subtitleDelay=delay;this.startedAt=Date.now();this.data.message=kind==='recovery'?'Resuming a few seconds earlier…':'Waiting for the TV player…';
       if(this.subtitleStore)try{this.subtitleStore.select(this.subtitleKey(),subtitle,delay,this.source.subtitles.find(t=>t.id===subtitle)?.label||'');this.data.subtitleWarning='';}catch{this.data.subtitleWarning='Subtitles were applied, but the choice could not be saved for next time.';}
+    }catch(error){
+      if(error.preservePlayback&&!committed&&generation===this.generation){
+        Object.assign(this.data,{state:previousState,position:previousPosition,message:''});
+      }
+      throw error;
     }finally{
       if(!committed)relay?.close();if(this.preparingRelay===relay)this.preparingRelay=null;
       if(!committed&&directory)await removeCaptions(directory);
@@ -275,12 +431,95 @@ export class CastManager{
     return fetches.failures>0||events.some(e=>['converter-failed','converter-exit','invalid-media','invalid-timestamps','source-pipe-failed','source-http-failed','media-rejected-range'].includes(e.event))||
       events.filter(e=>e.event==='media-disconnected').length>=2;
   }
+  clearHold(){
+    const hold=this.hold;this.hold=null;
+    if(hold?.candidate)void hold.candidate.close().catch(()=>{});
+    if(hold)this.data.message='';
+  }
+  async pauseForBuffer(generation){
+    this.data.busy=true;this.nextHold=Date.now()+30000;
+    try{
+      const paused=await this.playback('pause',generation);
+      if(generation!==this.generation||paused.uri!==this.uri)return;
+      if(Number.isFinite(paused.time))this.data.position=this.offset+paused.time;
+      const position=this.data.position;
+      this.hold={started:Date.now(),position};
+      Object.assign(this.data,{state:'paused',message:'Buffering video…',transitionError:''});
+      this.trace.event({event:'buffer-pause'});this.observeProgress(true);
+      void this.buildReserve(this.rendition,position,30).catch(()=>{});
+    }catch{ /* A receiver without Pause support keeps the original stream. */ }
+    finally{if(generation===this.generation)this.data.busy=false;}
+  }
+  async prepareFallback(hold){
+    const page=this.fallbackPage,trace=this.trace,quality=this.data.quality;
+    this.nextFallback=Date.now()+120000;
+    const candidate=hold.candidate=this.sourceFactory();
+    try{
+      hold.media=watchMedia(this.watch,page);
+      if(!hold.media||hold.media.key!==this.watch.key)return;
+      await candidate.open(page,{signal:this.abort.signal,catalog:this.catalog,position:hold.position,quality:quality||480,keepTracks:true,
+        playlistWaitMs:22000,onFetch:e=>trace.fetched(e),onDiagnostic:e=>trace.event(e)});
+      if(this.hold!==hold||!Number.isFinite(candidate.playlist.duration)||Math.abs(candidate.playlist.duration-this.data.duration)>3||
+         (this.data.qualityMode==='manual'&&quality!==candidate.quality))return;
+      await this.buildReserve(candidate,hold.position,25);
+      if(this.hold===hold&&candidate.pressure(hold.position).ahead>=15)hold.ready=true;
+    }catch{ /* Keep the original connection when the alternate is unavailable. */ }
+    finally{
+      if(!hold.ready&&hold.candidate===candidate){
+        hold.candidate=null;await candidate.close().catch(()=>{});
+      }
+    }
+  }
+  async refill(generation,result){
+    const hold=this.hold,elapsed=Date.now()-hold.started;
+    if(result.uri!==this.uri||result.transport!=='PAUSED_PLAYBACK'){
+      this.clearHold();return;
+    }
+    const {ahead}=this.rendition.pressure(hold.position);
+    if(ahead>=Math.min(20,this.data.duration-hold.position-0.1)&&this.connections.size){
+      this.data.busy=true;
+      try{
+        const playing=await this.playback('play',generation);
+        if(generation!==this.generation||playing.uri!==this.uri)return;
+        this.clearHold();this.data.state='playing';this.nextHold=Date.now()+10000;
+        this.slowPolls=0;this.trace.event({event:'buffer-resume'});
+      }catch{
+        if(generation===this.generation){this.clearHold();this.data.transitionError='Video buffered. Press Play to resume.';}
+      }finally{if(generation===this.generation)this.data.busy=false;}
+      return;
+    }
+    if(elapsed>=6000&&this.fallbackPage&&Date.now()>=this.nextFallback&&!hold.candidate){
+      void this.prepareFallback(hold).catch(()=>{});
+    }
+    if(hold.ready){
+      const next=hold.candidate;
+      this.data.busy=true;
+      try{
+        // Keep the original tracks and IDs, including locally imported subtitles.
+        next.subtitles=this.source.subtitles.slice();
+        await this.loadAt(hold.position,this.data.subtitle,generation,this.data.subtitleDelay||0,'failover',next);
+      }catch(error){
+        if(generation===this.generation){
+          this.clearHold();
+          if(!error.preservePlayback)await this.fail(error,generation);
+        }
+      }finally{if(generation===this.generation)this.data.busy=false;}
+      return;
+    }
+    if(elapsed>55000){
+      this.clearHold();this.data.transitionError='The video source is still slow. Press Play to retry or choose another server.';
+    }else this.data.message=hold.candidate?'Checking another server…':'Buffering video…';
+  }
   async refresh(generation=this.generation){
     if(this.refreshing||this.data.busy||generation!==this.generation||!this.active())return;
     this.refreshing=true;
     try{
       const result=await this.player.status();if(generation!==this.generation||this.data.busy)return;
       if(result.uri&&result.uri!==this.uri){await this.finish('stopped','Playback ended on the TV.',false);return;}
+      if(!this.race?.backup&&this.data.state==='buffering'&&this.rejectedAt&&!this.connections.size){
+        if(Date.now()-this.rejectedAt>=5000)await this.finish('error','The TV closed the video before playback started. Try Resume or choose another server.',false);
+        return;
+      }
       if(result.transport==='PLAYING'&&this.pauseAfterLoad){this.pauseAfterLoad=false;const paused=await this.playback('pause',generation);if(generation===this.generation){this.data.state='paused';if(paused.time!==null)this.data.position=this.offset+paused.time;this.observeProgress(true);}return;}
       if(result.transport==='PLAYING'||result.transport==='PAUSED_PLAYBACK'){
         // PLAYING may be reported after only the first few packets.
@@ -288,7 +527,25 @@ export class CastManager{
         if(this.transition){const t=this.transition;t.trace?.phase(t.row,'confirmedMs',performance.now()-t.started);this.transition=null;}
         this.data.state=result.transport==='PLAYING'?'playing':'paused';this.data.message='';
         if(result.time!==null)this.data.position=Math.min(this.data.duration,this.offset+result.time);
-        this.lastHealthy=Date.now();this.observeProgress();this.recordDiagnostics('status');this.considerQuality(generation);
+        this.lastHealthy=Date.now();this.observeProgress();this.recordDiagnostics('status');
+        if(this.hold){await this.refill(generation,result);return;}
+        const pressure=this.data.state==='playing'?this.rendition?.pressure?.(this.data.position):null;
+        const managed=this.data.adaptive;
+        const slow=pressure?.slow,upgrade=managed?null:this.upgradeTarget(pressure);
+        this.slowPolls=slow?this.slowPolls+1:0;
+        if(slow){
+          this.starvedAt=Date.now();this.rendition.lookahead=Math.max(this.rendition.lookahead||0,120);
+          if(!managed&&this.slowPolls>=2&&Date.now()>=this.nextAdapt&&this.lowerQuality()&&
+             this.data.duration-this.data.position>30&&this.connections.size&&result.uri===this.uri){
+            this.job=this.adapt(generation,false);await this.job;
+          }else if(this.slowPolls>=2&&pressure.ahead<=10&&this.connections.size&&
+             result.uri===this.uri&&this.data.duration-this.data.position>20&&Date.now()>=this.nextHold){
+            await this.pauseForBuffer(generation);
+          }
+        }else if(upgrade&&result.uri===this.uri){
+          this.job=this.adapt(generation,false,upgrade);await this.job;
+        }
+        if(managed&&!this.hold&&this.data.state==='playing')this.considerQuality(generation);
       }else if(this.startupFailed(result)){
         const position=this.data.position,duration=this.data.duration;
         const subtitleLabel=this.data.subtitles.find(s=>s.id===this.data.subtitle)?.label;
@@ -302,6 +559,15 @@ export class CastManager{
         }catch(error){await this.fail(error,generation);}
         finally{if(generation===this.generation)this.data.busy=false;}
       }else if(result.transport==='STOPPED'&&this.data.state!=='buffering'){
+        const interrupted=this.data.state==='playing'||Boolean(this.hold);
+        this.clearHold();
+        // A normal Stop, an external input change, and the TV's short initial
+        // probe are not reasons to restart playback.
+        if(interrupted&&result.uri===this.uri&&this.canRecover()&&
+           this.data.duration-this.data.position>10&&!this.connections.size&&
+           Date.now()-this.disconnectedAt<10000&&Date.now()-this.starvedAt<12000){
+          this.job=this.adapt(generation,true);await this.job;return;
+        }
         const ended=this.data.position>=this.data.duration-8;await this.finish(ended?'ended':'error',ended?'Movie finished.':'The TV stopped playback. Try again.',false);
       }else if(Date.now()-this.startedAt>45000){throw new RemoteError('The TV did not start this movie. Stop playback and try again.');}
     }catch(error){const deadline=this.data.state==='buffering'?45000:15000;if(generation===this.generation&&Date.now()-Math.max(this.lastHealthy||0,this.startedAt)>deadline)await this.fail(error,generation);}
@@ -349,7 +615,7 @@ export class CastManager{
       if(generation!==this.generation)return;
       committed=true;
       oldAbort.signal.removeEventListener('abort',cancel);
-      this.abort=controller;this.source=source;this.watch=media;this.trace=trace;this.race=null;
+      this.abort=controller;this.source=source;this.watch=media;this.fallbackPage=null;this.trace=trace;this.race=null;
       this.pauseAfterLoad=paused;this.policy=new QualityPolicy();
       const levels=source.renditions;
       this.data.autoOptions=[1080,2160].filter(h=>levels?.has(720)&&levels.has(h));
@@ -377,6 +643,7 @@ export class CastManager{
     if(!['pause','play','seek','subtitle','quality','server'].includes(input.action))throw new RemoteError('Choose a supported playback action.');
     if(this.data.busy||!['playing','paused'].includes(this.data.state))throw new RemoteError('Wait for the movie to be ready.',409);
     const generation=this.generation;let deferred=false;this.data.busy=true;
+    this.clearHold();this.nextHold=Date.now()+15000;
     try{
       // Refuse to control a different video that was opened with another remote.
       const current=await this.player.status();if(generation!==this.generation)throw new RemoteError('This playback session has ended.',409);if(current.uri&&current.uri!==this.uri)throw new RemoteError('This movie is no longer open on the TV.');
@@ -394,17 +661,20 @@ export class CastManager{
       }
       if(['quality','seek','subtitle','pause'].includes(input.action))this.race?.confirm();
       if(input.action==='quality'){
+        if(input.quality==='auto'&&!this.data.canAdapt){
+          this.data.qualityMode='auto';this.data.adaptive=false;this.stableFrom=null;this.nextAdapt=0;this.slowPolls=0;this.data.transitionError='';return;
+        }
         const ceiling=input.quality==='auto'&&this.data.canAdapt?720:
           this.data.autoOptions?.find(h=>input.quality==='auto'+h);
         if(ceiling&&[360,480,720,1080,2160].includes(this.data.quality)&&this.data.quality<=ceiling){
           this.data.autoCeiling=ceiling;
-          this.policy=new QualityPolicy();this.data.adaptive=true;this.requestedQuality=720;
+          this.policy=new QualityPolicy();this.data.qualityMode='auto';this.data.adaptive=true;this.requestedQuality=720;
           this.data.fellBack=this.data.quality<720;return;
         }
         if(ceiling)input={...input,quality:ceiling};
         if(!Number.isInteger(input.quality)||!this.snapshot().qualities.includes(input.quality))throw new RemoteError('Choose a quality available for this video.');
         if(input.quality===this.data.quality){
-          this.data.adaptive=false;this.data.fellBack=false;this.requestedQuality=input.quality;return;
+          this.data.qualityMode='manual';this.data.adaptive=false;this.data.fellBack=false;this.requestedQuality=input.quality;return;
         }
         if(!this.source.prepareQuality)throw new RemoteError('This source does not offer another video quality.');
         const paused=this.data.state==='paused',previousMessage=this.data.message;
@@ -417,7 +687,7 @@ export class CastManager{
           const latest=await this.player.status();if(generation!==this.generation)return;if(latest.uri&&latest.uri!==this.uri)throw new RemoteError('This movie is no longer open on the TV.');
           const position=Number.isFinite(latest.time)?this.offset+latest.time:this.data.position;
           await this.loadAt(Math.min(position,Math.max(0,next.playlist.duration-1)),this.data.subtitle,generation,this.data.subtitleDelay||0,'quality',next);
-          if(generation===this.generation){this.data.adaptive=Boolean(ceiling);this.data.fellBack=false;this.pauseAfterLoad=paused;
+          if(generation===this.generation){this.data.qualityMode=ceiling?'auto':'manual';this.data.adaptive=Boolean(ceiling);this.data.fellBack=false;this.pauseAfterLoad=paused;
             if(ceiling){this.policy=new QualityPolicy();this.data.autoCeiling=ceiling;this.requestedQuality=720;}}
         })().catch(error=>{if(!error.preservePlayback)return this.fail(error,generation);}).finally(()=>{if(generation===this.generation)this.data.busy=false;});return;
       }else if(input.action==='seek'){
@@ -436,6 +706,8 @@ export class CastManager{
   }
   observeProgress(force=false){
     if(!['playing','paused'].includes(this.data.state)||!this.watch)return;
+    if(this.data.position<this.progressFloor)return;
+    this.progressFloor=0;
     this.confirmed={...this.data,subtitleLabel:this.data.subtitles.find(s=>s.id===this.data.subtitle)?.label||''};this.saveProgress(force);
   }
   saveProgress(force=false,ended=false){
@@ -462,6 +734,7 @@ export class CastManager{
     return this.finishing;
   }
   async finishSession(state,message,stopTV){
+    this.clearHold();
     if(this.active())this.saveProgress(true,state==='ended');
     const cause=message==='Playback ended on the TV.'?'receiver-uri-changed':message==='The TV stopped playback. Try again.'?'receiver-stopped':state==='error'?'playback-error':this.controlRequests?.at(-1)?.action==='stop'?'requested-stop':state;
     this.recordDiagnostics(cause,true,state);
@@ -483,7 +756,7 @@ export class CastManager{
     if(!this.race)await this.source?.close();
   }
   async fail(error,generation=this.generation){if(generation!==this.generation)return;this.trace?.event({event:error.tvCode?'receiver-error':'playback-error',code:Number(error.tvCode)||undefined});await this.finish('error',error instanceof RemoteError?error.message:'Playback could not start. Try again.');}
-  async close(){await this.finish('stopped','Playback stopped.');}
+  async close(){this.probe?.abort();await this.finish('stopped','Playback stopped.');}
   async handle(req,res,url){
     const ip=req.socket.remoteAddress?.replace(/^::ffff:/,'');
     if(!this.token||ip!==this.address||this.store.data.profile?.address!==this.address||url.pathname!=='/media/'+this.token+'/video.ts'||!['GET','HEAD'].includes(req.method)){if(this.token&&ip===this.address&&this.store.data.profile?.address===this.address&&url.pathname.startsWith('/media/'))this.trace?.event({event:'media-stale-request'});res.writeHead(404).end();return;}
@@ -496,8 +769,18 @@ export class CastManager{
     const relay=warm?this.warmRelay:this.relayFactory({source:this.rendition||this.source,index:this.index,offset:this.offset,subtitleDirectory:this.subtitleDirectory,spawnProcess:this.spawnProcess,onDiagnostic:e=>trace?.event(e)});
     if(this.warmRelay===relay)this.warmRelay=null;
     const connection={child:relay.child,res,relay,socket:res.socket,startBytes:res.socket?.bytesWritten||0};this.connections.add(connection);
+    const openedAt=Date.now(),token=this.token;
+    this.rejectedAt=0;
+    res.on('close',()=>{
+      if(token!==this.token||res.writableFinished)return;
+      // Samsung normally closes its first request to probe the format.
+      if(!warm&&this.data.state==='buffering')this.rejectedAt=Date.now();
+      if(Date.now()-openedAt<2000)return;
+      this.disconnectedAt=Date.now();
+      if(this.rendition?.pressure?.(this.data.position).slow)this.starvedAt=this.disconnectedAt;
+    });
     const close=()=>{if(this.connections.delete(connection)){this.completedMediaBytes=(this.completedMediaBytes||0)+Math.max(0,(connection.socket?.bytesWritten||0)-connection.startBytes);trace?.event({event:res.writableFinished?'media-complete':'media-disconnected'});this.recordDiagnostics('media-closed',true);}relay.close();};res.on('close',close);
-    try{await relay.ready;if(res.destroyed)return;res.writeHead(200,headers);await pipeline(relay.output,res);}
+    try{await relay.ready;if(res.destroyed)return;res.writeHead(200,headers);await pipeline(relay.output,transportGuard(),res);}
     catch{trace?.event({event:'media-pipe-failed'});if(!res.destroyed)res.destroy();}
     finally{close();}
   }

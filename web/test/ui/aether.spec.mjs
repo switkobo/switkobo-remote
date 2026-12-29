@@ -4,7 +4,7 @@ test.beforeEach(async({page,request})=>{await page.emulateMedia({reducedMotion:'
 async function preview(page,title='Interstellar'){await page.getByLabel('Title',{exact:true}).fill(title);await page.locator('#movie-search-submit').click();await page.locator(title==='Breaking Bad'?'#movie-result-tv-1396':'#movie-result-157336').click();await expect(page.locator('#movie-play')).toBeEnabled();}
 
 test('Aether is selectable for a Cinejoy movie and resolves its observed page before playback',async({page})=>{
- await preview(page);await choose(page,'Play using','aether');await choose(page,'Quality','720');const lookup=page.waitForRequest(r=>r.url().endsWith('/api/catalog/search')&&r.postDataJSON().source==='aether'),start=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#movie-play').click();expect((await lookup).postDataJSON()).toMatchObject({query:'Interstellar',source:'aether',type:'movie'});expect((await start).postDataJSON()).toMatchObject({url:'https://aether.st/media/tmdb-movie-157336-interstellar',quality:720});
+ await preview(page);await choose(page,'Play using','aether');await expect(page.locator('#movie-preview-quality')).toContainText('Auto');const lookup=page.waitForRequest(r=>r.url().endsWith('/api/catalog/search')&&r.postDataJSON().source==='aether'),start=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#movie-play').click();expect((await lookup).postDataJSON()).toMatchObject({query:'Interstellar',source:'aether',type:'movie'});expect((await start).postDataJSON()).toMatchObject({url:'https://aether.st/media/tmdb-movie-157336-interstellar',quality:'auto'});
 });
 
 test('a Movy series uses Aether season and episode IDs rather than the original source IDs',async({page})=>{

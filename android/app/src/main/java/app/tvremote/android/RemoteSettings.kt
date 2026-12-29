@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -29,7 +30,9 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun Settings(model: TvRemoteModel, back: () -> Unit, open: (String) -> Unit,
-    addTile: () -> Unit, forget: () -> Unit) {
+    addTile: () -> Unit, forget: () -> Unit, floatingRemote: Boolean, toggleFloatingRemote: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         ScreenHeader("Settings", "arrow-left", "Back to remote", back)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
@@ -57,10 +60,17 @@ internal fun Settings(model: TvRemoteModel, back: () -> Unit, open: (String) -> 
                 SettingsRow("Add Quick Settings tile", "grid-2x2", addTile)
             }
             SettingsGroup("Tools") {
+                Preference("Floating remote", floatingRemote, toggleFloatingRemote)
+                Text(if (floatingRemote) "Switch to another app to use the bubble."
+                    else "Keep TV controls within reach while using other apps.",
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SettingsRow("App shortcuts", "grid-2x2") { model.refreshApps(); open("apps") }
                 SettingsRow("TV keyboard", "keyboard") { open("keyboard") }
                 SettingsRow("Open Play on TV", "film") { model.playbackPage = true }
             }
+            Text("TV Remote · $version", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -101,6 +111,7 @@ internal fun TvSetup(model: TvRemoteModel, close: () -> Unit) {
     var address by rememberSaveable(profile?.address) { mutableStateOf(profile?.address.orEmpty()) }
     var name by rememberSaveable(profile?.address) { mutableStateOf(profile?.name.orEmpty()) }
     var mac by rememberSaveable(profile?.address) { mutableStateOf(profile?.mac.orEmpty()) }
+    var brand by rememberSaveable(profile?.address) { mutableStateOf(profile?.brand ?: "samsung") }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var validation by rememberSaveable { mutableStateOf("") }
     var manual by rememberSaveable { mutableStateOf(profile != null) }
@@ -126,6 +137,17 @@ internal fun TvSetup(model: TvRemoteModel, close: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
+    Text("TV brand", style = MaterialTheme.typography.labelLarge)
+    if (profile != null && brand != profile.brand) Text("Changing brands resets app shortcuts and requires approval on the selected TV.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        for ((value, label) in listOf("samsung" to "Samsung", "lg" to "LG webOS")) {
+            FilterChip(selected = brand == value, onClick = { brand = value; validation = "" },
+                label = { Text(label) }, modifier = Modifier.weight(1f), enabled = model.state != "connecting")
+        }
+    }
+    if (brand == "lg") Text("For LG webOS TVs, including the LM63 series. Turn on LG Connect Apps if your TV has that setting, then approve this remote on the TV.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
     OutlinedTextField(address, { address = it.take(15); validation = "" }, Modifier.fillMaxWidth(),
         label = { Text("TV IP address") }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -134,7 +156,8 @@ internal fun TvSetup(model: TvRemoteModel, close: () -> Unit) {
     OutlinedTextField(mac, { mac = it.take(17); validation = "" }, Modifier.fillMaxWidth(),
         label = { Text("MAC address (optional)") }, singleLine = true)
     if (validation.isNotBlank()) Text(validation, color = MaterialTheme.colorScheme.error)
-    Text("The MAC address is only needed to wake the TV. Some Samsung TVs require Power On with Mobile to be enabled.",
+    Text(if (brand == "lg") "To wake LG, enter the TV’s Wi-Fi MAC address and enable Mobile TV On or TV On With Mobile. Availability varies by model."
+        else "The MAC address is only needed to wake the TV. Some Samsung TVs require Power On with Mobile to be enabled.",
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     Button(onClick = {
         val ip = address.trim()
@@ -142,7 +165,7 @@ internal fun TvSetup(model: TvRemoteModel, close: () -> Unit) {
         when {
             !privateAddress(ip) -> validation = "Enter the TV’s private Wi-Fi address, such as 192.168.0.25."
             normalized == null -> validation = "Enter six pairs of letters or numbers, or leave the MAC address blank."
-            else -> { submitted = true; model.select(TvProfile(ip, name.trim().ifEmpty { "Samsung TV" }, normalized)) }
+            else -> { submitted = true; model.select(TvProfile(ip, name.trim().ifEmpty { if (brand == "lg") "LG webOS TV" else "Samsung TV" }, normalized, brand)) }
         }
     }, enabled = model.state != "connecting", modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
         Text(if (model.state == "connecting") "Connecting…" else "Connect")
@@ -211,7 +234,7 @@ internal fun TvKeyboard(model: TvRemoteModel) {
     } else {
         Text("Open Search on the TV, then type or dictate here.")
         Text(if (model.keyboardActive) "The TV is ready for text."
-            else "Some apps ignore Samsung’s typing command. For YouTube, use the YouTube tab above.",
+            else "Some TV apps ignore remote typing. For YouTube, use the YouTube tab above.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     TextField(text, { text = it.take(2000); feedback = ""; model.clearYoutubeMessage() }, Modifier.fillMaxWidth(),
@@ -304,7 +327,7 @@ internal fun AppsSheet(model: TvRemoteModel, pulse: () -> Unit) {
     if (!custom) TextButton(onClick = { custom = true }) { Text("Add app by ID") }
     if (custom) {
         OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), label = { Text("App name") }, singleLine = true)
-        OutlinedTextField(id, { id = it.take(160) }, Modifier.fillMaxWidth(), label = { Text("Samsung app ID") }, singleLine = true)
+        OutlinedTextField(id, { id = it.take(160) }, Modifier.fillMaxWidth(), label = { Text("TV app ID") }, singleLine = true)
         Preference("Use standard launch mode", deepLink) { deepLink = it }
         Button(enabled = name.isNotBlank() && validAppId(id.trim()), onClick = {
             model.updateShortcut(TvApp(name.trim(), id.trim(), deepLink), true)

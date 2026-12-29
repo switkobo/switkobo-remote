@@ -34,8 +34,9 @@ test('title search previews real-shaped metadata without sending anything to the
  await page.getByRole('button',{name:'Close sheet'}).click();await page.locator('#play-on-tv').click();await expect(page.locator('.movie-result')).toHaveCount(2);
  await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await expect(page.locator('.movie-result')).toHaveCount(2);
 });
-test('play uses the chosen source and quality; browsing preserves playback until replacement confirmation',async({page,request})=>{
- await preview(page);await choose(page,'Play using','movy');await choose(page,'Quality','720');
+test('play uses the chosen source and quality; browsing preserves playback until replacement confirmation',async({page,request,browserName})=>{
+ test.slow(browserName==='webkit','Multiple sequential remote actions and picker changes on mobile WebKit');
+ await preview(page);await choose(page,'Play using','movy');await choose(page,'Quality','check');await expect(page.locator('#movie-preview-quality')).toContainText('720p');await choose(page,'Quality','720');
  const started=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#movie-play').click();expect((await started).postDataJSON()).toMatchObject({url:'https://www.movy.sc/movie/157336',quality:720});
  await expect(page.locator('#cast-title')).toHaveText('Interstellar');await page.locator('#cast-browse').click();await page.locator('#movie-result-529107').click();await expect(page.locator('#movie-play')).toBeEnabled();
  await page.locator('#movie-play').click();await expect(page.getByRole('heading',{name:'Replace the current video?',exact:true})).toBeVisible();expect(await(await request.get('/__test/commands')).json()).toEqual([]);
@@ -80,3 +81,26 @@ for(const [provider,url] of [['dulo','https://dulo.foo/watch/movie/157336'],['fo
   await expect(page.locator('#cast-server')).toHaveValue(provider);
  });
 }
+
+test('preview quality checks the selected server and sends a manual resolution',async({page,browserName})=>{
+ test.slow(browserName==='webkit','Multiple sequential remote actions and picker changes on mobile WebKit');
+ await preview(page);await choose(page,'Play using','cinejoy');
+ await page.route('**/api/catalog/qualities',r=>r.fulfill({json:{qualities:[360,720,1080]}}));
+ await choose(page,'Quality','check');
+ const field=page.locator('#movie-preview-quality');
+ await expect(field).toContainText('720p');await expect(field).not.toContainText('480p');
+ await choose(page,'Quality','720');await expect(field).toHaveValue('720');
+ await choose(page,'Play using','movy');await expect(field).toHaveValue('auto');
+ await expect(field).not.toContainText('720p');await choose(page,'Play using','cinejoy');
+ await choose(page,'Quality','720');
+ const start=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));
+ await page.locator('#movie-play').click();expect((await start).postDataJSON().quality).toBe(720);
+});
+
+test('title previews default to Auto and send it to the helper',async({page})=>{
+ await preview(page);
+ await expect(page.locator('#movie-preview-quality')).toContainText('Auto');
+ const started=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));
+ await page.locator('#movie-play').click();
+ expect((await started).postDataJSON().quality).toBe('auto');
+});

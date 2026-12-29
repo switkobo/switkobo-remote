@@ -253,6 +253,7 @@ private fun bundledPage(assets: android.content.res.AssetManager, name: String):
         "js" -> "application/javascript"
         "svg" -> "image/svg+xml"
         "png" -> "image/png"
+        "woff2" -> "font/woff2"
         else -> return missing()
     }
     val input = if (name == "index.html") {

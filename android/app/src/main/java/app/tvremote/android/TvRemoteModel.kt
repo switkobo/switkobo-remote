@@ -97,13 +97,16 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
     private var pending: Job? = null
     private var retry: Job? = null
     private var powerRequest: Job? = null
+    private var lg: LgRemote? = null
     private val lan = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
         .callTimeout(1800, TimeUnit.MILLISECONDS).build()
 
     fun foreground() {
         active = true
         youtube.setActive(true)
-        if (reconnect && state == "disconnected" && profile?.let { store.pairing(it.address) } != null) connect()
+        if (reconnect && state == "disconnected" && profile?.let {
+            if (it.brand == "lg") store.lgPairing(it.address) else store.pairing(it.address)
+        } != null) connect()
     }
 
     fun background() {
@@ -145,6 +148,11 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
         youtube.close()
         youtubeBusy = false
         youtubeMessage = ""
+        if (profile?.brand != tv.brand) {
+            shortcuts = emptyList()
+            store.prefs.edit().remove("shortcuts").apply()
+            store.forgetYoutubeScreen(tv.address)
+        }
         store.saveProfile(tv)
         profile = tv
         youtubeLinked = store.youtubeScreen(tv.address) != null
@@ -154,7 +162,7 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
 
     fun forgetPairing() {
         unlinkYoutube()
-        profile?.let { store.forgetPairing(it.address) }
+        profile?.let { if (it.brand == "lg") store.forgetLgPairing(it.address) else store.forgetPairing(it.address) }
         retry?.cancel()
         closeSocket()
         state = "disconnected"
@@ -163,6 +171,8 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
 
     private fun closeSocket() {
         attempt++
+        lg?.close()
+        lg = null
         pending?.cancel()
         socket?.cancel()
         socket = null
@@ -179,6 +189,20 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
         closeSocket()
         installed = emptyList()
         val generation = attempt
+        if (tv.brand == "lg") {
+            val savedLg = store.lgPairing(tv.address)
+            state = "connecting"
+            status = if (savedLg == null) "Select Yes or Allow on your LG TV" else "Connecting to LG over Wi-Fi"
+            lg = LgRemote(viewModelScope,
+                save = { pairing, port -> if (attempt == generation) store.saveLgPairing(tv.address, pairing, port) },
+                ready = {
+                    if (attempt == generation) { failures = 0; state = "connected"; status = ""; refreshApps() }
+                },
+                failure = { message, retry -> if (attempt == generation) failed(message, retry) },
+                apps = { apps -> if (attempt == generation) installed = apps })
+            lg?.connect(tv, savedLg, store.lgPort(tv.address))
+            return
+        }
         val saved = store.pairing(tv.address)
         state = "connecting"
         status = if (saved == null) "Select Allow on your TV" else "Connecting over Wi-Fi"
@@ -278,12 +302,39 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
     }
 
     fun key(key: String) {
+        if (key == "VOLUP" || key == "VOLDOWN") { viewModelScope.launch { volumeStep(key) }; return }
+        if (profile?.brand == "lg") { lgAction { it.key(key) }; return }
         send("ms.remote.control", obj("Cmd" to "Click", "DataOfCmd" to "KEY_$key",
             "Option" to "false", "TypeOfRemote" to "SendRemoteKey"))
     }
 
+    suspend fun volumeStep(key: String): Boolean {
+        require(key == "VOLUP" || key == "VOLDOWN")
+        if (state != "connected") return false
+        val generation = attempt
+        return try {
+            if (profile?.brand == "lg") {
+                val connection = lg ?: return false
+                connection.key(key)
+                generation == attempt && state == "connected"
+            } else send("ms.remote.control", obj("Cmd" to "Click", "DataOfCmd" to "KEY_$key",
+                "Option" to "false", "TypeOfRemote" to "SendRemoteKey"))
+        } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+            if (generation == attempt) notice = "LG did not confirm the volume change. Check the TV before trying again."
+            false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            if (generation == attempt) notice = (error as? LgError)?.message ?: "Couldn’t change the TV volume."
+            false
+        }
+    }
+
     fun text(text: String): Boolean {
         if (text.isBlank() || text.length > 2000) return false
+        if (profile?.brand == "lg") {
+            if (state != "connected" || lg == null) return false
+            lgAction { it.text(text) }; return true
+        }
         send("ms.channel.emit", obj("event" to "custom.remote.textReceived", "to" to "broadcast"))
         return send("ms.remote.control", obj("Cmd" to Base64.encodeToString(text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP),
             "DataOfCmd" to "base64", "TypeOfRemote" to "SendInputString"))
@@ -339,17 +390,37 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    fun refreshApps() { send("ms.channel.emit", obj("event" to "ed.installedApp.get", "to" to "host")) }
+    fun refreshApps() {
+        if (profile?.brand == "lg") lgAction { it.refreshApps() }
+        else send("ms.channel.emit", obj("event" to "ed.installedApp.get", "to" to "host"))
+    }
+
+    private fun lgAction(action: suspend (LgRemote) -> Unit) {
+        val connection = lg ?: return
+        if (state != "connected") return
+        val generation = attempt
+        viewModelScope.launch {
+            try { action(connection) }
+            catch (cancelled: kotlinx.coroutines.TimeoutCancellationException) {
+                if (attempt == generation) notice = "LG did not confirm the action. Check the TV before trying again."
+            }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                if (attempt == generation) notice = (error as? LgError)?.message ?: "LG couldn’t complete this action. Try again."
+            }
+        }
+    }
 
     fun featured(preset: TvApp): TvApp {
+        val target = if (profile?.brand == "lg") lgApp(preset) else preset
         val aliases = when (preset.brand) {
             "primevideo" -> listOf("primevideo", "amazonprimevideo", "amazonprime", "amazon")
             "disneyplus" -> listOf("disney", "disneyplus")
             else -> listOf(preset.brand)
         }
         return (shortcuts + installed).firstOrNull {
-            it.id == preset.id || it.name.lowercase().replace("+", "plus").filter(Char::isLetterOrDigit) in aliases
-        }?.copy(name = preset.name, brand = preset.brand) ?: preset
+            it.id == target.id || it.name.lowercase().replace("+", "plus").filter(Char::isLetterOrDigit) in aliases
+        }?.copy(name = preset.name, brand = preset.brand) ?: target
     }
 
     private fun readShortcuts(): List<TvApp> = runCatching {
@@ -373,6 +444,7 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
     fun launchApp(app: TvApp) {
         val tv = profile ?: return
         if (state != "connected" || !validAppId(app.id)) return
+        if (tv.brand == "lg") { lgAction { it.launch(app) }; return }
         val generation = attempt
         viewModelScope.launch {
             val variants = listOf(listOf("11101200001", "3201907018807"),
@@ -407,6 +479,7 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
         }
         val generation = attempt
         val connected = state == "connected"
+        if (tv.brand == "lg" && connected) { lgAction { it.key("POWER") }; return }
         powerRequest = viewModelScope.launch {
             val powerState = if (connected) withContext(Dispatchers.IO) {
                 api(tv.address, "")?.optJSONObject("device")?.optString("PowerState")?.lowercase()
@@ -433,7 +506,7 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
             val saved = profile?.address
             devices = withContext(Dispatchers.IO) { discover(saved) }
             scanning = false
-            if (devices.isEmpty()) notice = "No Samsung TVs found. Enter your TV’s IP address to connect."
+        if (devices.isEmpty()) notice = "No Samsung or LG webOS TVs found. Enter your TV’s IP address to connect."
         }
     }
 
@@ -461,6 +534,7 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
 
     private fun discover(saved: String?): List<TvProfile> {
         val addresses = linkedSetOf<String>()
+        val descriptions = mutableMapOf<String, String>()
         saved?.let { addresses.add(it) }
         val search = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n" +
             "MX: 1\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n").toByteArray()
@@ -483,11 +557,16 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
                     val reply = DatagramPacket(ByteArray(8192), 8192)
                     try { socket.receive(reply) } catch (_: SocketTimeoutException) { continue }
                     val from = reply.address.hostAddress.orEmpty()
-                    if (privateAddress(from) && String(reply.data, 0, reply.length).startsWith("HTTP/1.")) addresses.add(from)
+                    val text = String(reply.data, 0, reply.length)
+                    if (privateAddress(from) && text.startsWith("HTTP/1.")) {
+                        addresses.add(from)
+                        val location = Regex("(?im)^location:\\s*(.+)$").find(text)?.groupValues?.get(1)?.trim()
+                        if (location != null && tvHttpUrl(location, from) != null) descriptions[from] = location
+                    }
                 }
             }
         }
-        return addresses.mapNotNull(::inspect).sortedBy(TvProfile::name)
+        return addresses.mapNotNull { address -> inspect(address) ?: descriptions[address]?.let { inspectLg(address, it)?.profile } }.sortedBy(TvProfile::name)
     }
 
     private fun wake(tv: TvProfile): Boolean = runCatching {
@@ -522,7 +601,7 @@ internal class TvRemoteModel(application: Application) : AndroidViewModel(applic
 
 internal fun validAppId(id: String) = id.matches(Regex("[a-zA-Z0-9._-]{1,160}"))
 
-private class TvCertificate(private val expected: String?) : X509TrustManager {
+internal class TvCertificate(private val expected: String?) : X509TrustManager {
     @Volatile var fingerprint: String? = null
         private set
     @Volatile var changed = false

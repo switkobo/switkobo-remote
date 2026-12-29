@@ -11,6 +11,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
+import android.webkit.WebSettings
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +31,8 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
+import java.io.InterruptedIOException
 
 internal data class MediaFile(val url: HttpUrl, val title: String, val headers: Map<String, String> = emptyMap())
 internal data class Rendition(val video: HttpUrl, val height: Int, val audio: HttpUrl? = null)
@@ -73,7 +78,7 @@ internal fun rejectProtectedPlaylist(text: String) {
 
 internal class SourceResolver(private val context: Context) {
     suspend fun open(raw: String, title: String, season: Int = -1, episode: Int = -1,
-        discoveryTimeout: Long = 45_000): VideoSource {
+        discoveryTimeout: Long = 45_000, onStage: (String) -> Unit = {}): VideoSource {
         val url = moviePage(publicUrl(raw))
         val path = url.encodedPath.lowercase()
         if (path.endsWith(".m3u8") || path.endsWith(".mp4")) {
@@ -88,7 +93,17 @@ internal class SourceResolver(private val context: Context) {
         }
         return withContext(Dispatchers.Main.immediate) {
             val providerOrigin = "https://${url.host}"
-            val diagnostics = StreamDiscovery()
+            val server = when (url.host) {
+                "cinejoy.pk", "www.cinejoy.pk" -> "Server 1"
+                "movy.sx", "www.movy.sx" -> "Server 2"
+                "aether.st" -> "Server 3"
+                else -> "The video server"
+            }
+            val diagnostics = StreamDiscovery(server)
+            val alive = AtomicBoolean(true)
+            fun stage(message: String) {
+                Handler(Looper.getMainLooper()).post { if (alive.get()) onStage(message) }
+            }
             val manifests = Collections.synchronizedMap(LinkedHashMap<String, VideoSource>())
             val tracks = Collections.synchronizedMap(LinkedHashMap<String, SourceTrack>())
             val aetherTitle = if (url.host == "aether.st" && season in 0..999 && episode in 1..9999)
@@ -103,12 +118,22 @@ internal class SourceResolver(private val context: Context) {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
                     !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
                     throw PlaybackError("Update Android System WebView to open video pages, or use a direct HTTPS video link.")
-                WebViewCompat.addDocumentStartJavaScript(view, """
-                    for (const name of ['WebSocket','WebTransport','RTCPeerConnection','webkitRTCPeerConnection','Worker','SharedWorker']) {
-                        if (name in globalThis) Object.defineProperty(globalThis,name,{value:undefined,configurable:false});
+                // Deleting navigator.serviceWorker breaks provider startup before a
+                // playlist is requested. Preserve its API and block worker access
+                // at the native network boundary instead (available since API 24).
+                ServiceWorkerController.getInstance().apply {
+                    serviceWorkerWebSettings.apply {
+                        blockNetworkLoads = true
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        cacheMode = WebSettings.LOAD_NO_CACHE
                     }
-                    if ('serviceWorker' in navigator) Object.defineProperty(navigator,'serviceWorker',{value:undefined,configurable:false});
-                """.trimIndent(), setOf("*"))
+                    setServiceWorkerClient(object : ServiceWorkerClient() {
+                        override fun shouldInterceptRequest(request: WebResourceRequest) = blocked()
+                    })
+                }
+                val sandbox = context.assets.open("playback/source-sandbox.js").bufferedReader().use { it.readText() }
+                WebViewCompat.addDocumentStartJavaScript(view, sandbox, setOf("*"))
                 if (url.host in setOf("cinejoy.pk", "www.cinejoy.pk")) {
                     installCinejoyStreamRequest(view, providerOrigin, providerRequests, diagnostics)
                 }
@@ -140,65 +165,70 @@ internal class SourceResolver(private val context: Context) {
                             val streamRedirect = url.host == "aether.st" && !request.isForMainFrame &&
                                 target.host == "cflul.bw1.workers.dev" && target.encodedPath.startsWith("/vid/")
                             val requestHeaders = if (streamRedirect) headers.withoutCredentials() else headers
-                            publicGet(target, requestHeaders, redirects = streamRedirect).use { response ->
-                                if (request.isForMainFrame) diagnostics.page.set(response.code.toString())
-                                if (response.code in 300..399) return blocked()
-                                val actual = response.request.url
-                                val mime = response.header("Content-Type").orEmpty().substringBefore(';').ifBlank { "application/octet-stream" }
-                                val playlist = mime.contains("mpegurl", ignoreCase = true) || actual.encodedPath.endsWith(".m3u8", ignoreCase = true)
-                                if (playlist) diagnostics.playlist.set(response.code.toString())
-                                if (mime.startsWith("video/") || mime.startsWith("audio/") || mime.startsWith("image/") ||
-                                    mime.startsWith("font/")) return blocked()
-                                val data = response.boundedBytes(6_000_000)
-                                if (response.isSuccessful) {
-                                    if (aetherId != null && target.host in listOf("api.themoviedb.org", "db.wecollege.net") &&
-                                        target.encodedPath == "/3/tv/$aetherId/season/$season") {
-                                        runCatching {
-                                            val details = org.json.JSONObject(data.decodeToString())
-                                            val chosen = details.optJSONArray("episodes")?.objects()
-                                                ?.firstOrNull { it.optInt("episode_number") == episode }
-                                            val seasonId = details.optString("id")
-                                            val episodeId = chosen?.optString("id").orEmpty()
-                                            val numeric = Regex("[1-9][0-9]{0,9}")
-                                            if (numeric.matches(seasonId) && numeric.matches(episodeId)) aetherEpisode.set(seasonId to episodeId)
+                            sourcePageRequest(request.isForMainFrame, alive::get,
+                                retrying = { stage("Retrying $server…") }) { client ->
+                                publicGet(target, requestHeaders, redirects = streamRedirect, client = client).use { response ->
+                                    if (request.isForMainFrame) diagnostics.page.set(response.code.toString())
+                                    if (response.code in 300..399) return@sourcePageRequest blocked()
+                                    val actual = response.request.url
+                                    val mime = response.header("Content-Type").orEmpty().substringBefore(';').ifBlank { "application/octet-stream" }
+                                    val playlist = mime.contains("mpegurl", ignoreCase = true) || actual.encodedPath.endsWith(".m3u8", ignoreCase = true)
+                                    if (playlist) diagnostics.playlist.set(response.code.toString())
+                                    if (mime.startsWith("video/") || mime.startsWith("audio/") || mime.startsWith("image/") ||
+                                        mime.startsWith("font/")) return@sourcePageRequest blocked()
+                                    val data = response.boundedBytes(6_000_000)
+                                    if (request.isForMainFrame && response.isSuccessful) stage("Finding video on $server…")
+                                    if (response.isSuccessful) {
+                                        if (aetherId != null && target.host in listOf("api.themoviedb.org", "db.wecollege.net") &&
+                                            target.encodedPath == "/3/tv/$aetherId/season/$season") {
+                                            runCatching {
+                                                val details = org.json.JSONObject(data.decodeToString())
+                                                val chosen = details.optJSONArray("episodes")?.objects()
+                                                    ?.firstOrNull { it.optInt("episode_number") == episode }
+                                                val seasonId = details.optString("id")
+                                                val episodeId = chosen?.optString("id").orEmpty()
+                                                val numeric = Regex("[1-9][0-9]{0,9}")
+                                                if (numeric.matches(seasonId) && numeric.matches(episodeId)) aetherEpisode.set(seasonId to episodeId)
+                                            }
+                                        }
+                                        response.headers("Set-Cookie").forEach { cookie ->
+                                            Handler(Looper.getMainLooper()).post { CookieManager.getInstance().setCookie(target.toString(), cookie) }
+                                        }
+                                        if (playlist) {
+                                            val file = MediaFile(actual, title, requestHeaders)
+                                            runCatching { parseMedia(file, data.decodeToString()) }.onFailure { error ->
+                                                diagnostics.playlistError.set(error as? PlaybackError)
+                                            }.onSuccess { found ->
+                                                synchronized(manifests) { if (manifests.size < 32) manifests[actual.toString()] = found }
+                                            }
+                                        } else if ((mime == "text/vtt" || target.encodedPath.endsWith(".srt")) &&
+                                            !Regex("thumb|sprite", RegexOption.IGNORE_CASE).containsMatchIn(target.encodedPath)) {
+                                            synchronized(tracks) {
+                                                if (tracks.size < 16) tracks[target.toString()] = SourceTrack(target, target.encodedPath.substringAfterLast('/').take(60))
+                                            }
                                         }
                                     }
-                                    response.headers("Set-Cookie").forEach { cookie ->
-                                        Handler(Looper.getMainLooper()).post { CookieManager.getInstance().setCookie(target.toString(), cookie) }
+                                    if (streamRedirect) return@sourcePageRequest blocked() // The native relay uses the final playlist URL.
+                                    val returned = response.headers.toMultimap().filterKeys { it.lowercase() !in
+                                        listOf("content-encoding", "content-length", "set-cookie", "transfer-encoding") }
+                                        .mapValues { it.value.joinToString(", ") }.toMutableMap()
+                                    if (mime == "text/html") {
+                                        val key = returned.keys.firstOrNull { it.equals("content-security-policy", true) } ?: "Content-Security-Policy"
+                                        val restrictions = "connect-src https:; worker-src 'none'; frame-src https:; object-src 'none'; form-action 'none'"
+                                        returned[key] = returned[key]?.let { "$it, $restrictions" } ?: restrictions
                                     }
-                                    if (playlist) {
-                                        val file = MediaFile(actual, title, requestHeaders)
-                                        runCatching { parseMedia(file, data.decodeToString()) }.onFailure { error ->
-                                            diagnostics.playlistError.set(error as? PlaybackError)
-                                        }.onSuccess { found ->
-                                            synchronized(manifests) { if (manifests.size < 32) manifests[actual.toString()] = found }
-                                        }
-                                    } else if ((mime == "text/vtt" || target.encodedPath.endsWith(".srt")) &&
-                                        !Regex("thumb|sprite", RegexOption.IGNORE_CASE).containsMatchIn(target.encodedPath)) {
-                                        synchronized(tracks) {
-                                            if (tracks.size < 16) tracks[target.toString()] = SourceTrack(target, target.encodedPath.substringAfterLast('/').take(60))
-                                        }
-                                    }
+                                    WebResourceResponse(mime, null, response.code, response.message.ifBlank { "Response" }, returned, ByteArrayInputStream(data))
                                 }
-                                if (streamRedirect) return blocked() // The native relay uses the final playlist URL.
-                                val returned = response.headers.toMultimap().filterKeys { it.lowercase() !in
-                                    listOf("content-encoding", "content-length", "set-cookie", "transfer-encoding") }
-                                    .mapValues { it.value.joinToString(", ") }.toMutableMap()
-                                if (mime == "text/html") {
-                                    val key = returned.keys.firstOrNull { it.equals("content-security-policy", true) } ?: "Content-Security-Policy"
-                                    val restrictions = "connect-src https:; worker-src 'none'; frame-src https:; object-src 'none'; form-action 'none'"
-                                    returned[key] = returned[key]?.let { "$it, $restrictions" } ?: restrictions
                                 }
-                                WebResourceResponse(mime, null, response.code, response.message.ifBlank { "Response" }, returned, ByteArrayInputStream(data))
-                            }
                         } catch (error: Exception) {
-                            if (request.isForMainFrame) diagnostics.page.set(error.javaClass.simpleName)
+                            if (request.isForMainFrame) diagnostics.page.set(if (error is InterruptedIOException) "timeout" else error.javaClass.simpleName)
                             else if (request.url.path.orEmpty().endsWith(".m3u8", ignoreCase = true))
                                 diagnostics.playlist.set(error.javaClass.simpleName)
                             blocked()
                         }
                     }
                 }
+                onStage("Connecting to $server…")
                 view.loadUrl(url.toString())
                 val deadline = android.os.SystemClock.elapsedRealtime() + discoveryTimeout
                 var foundAt = 0L
@@ -207,6 +237,8 @@ internal class SourceResolver(private val context: Context) {
                 var episodeOpened = aetherId == null
                 while (android.os.SystemClock.elapsedRealtime() < deadline) {
                     val now = android.os.SystemClock.elapsedRealtime()
+                    val pageStatus = diagnostics.page.get()
+                    if (pageStatus != "pending" && !pageStatus.startsWith("2")) throw diagnostics.failure(episodeOpened)
                     if (!episodeOpened) {
                         val ids = aetherEpisode.get()
                         if (ids != null) {
@@ -250,6 +282,7 @@ internal class SourceResolver(private val context: Context) {
                 }
                 throw diagnostics.failure(episodeOpened)
             } finally {
+                alive.set(false)
                 providerRequests.cancel()
                 view.stopLoading()
                 view.destroy()
@@ -313,7 +346,7 @@ internal fun streamPageHeaders(page: HttpUrl, target: HttpUrl, existing: Map<Str
     }
 }
 
-private class StreamDiscovery {
+private class StreamDiscovery(private val server: String) {
     val page = AtomicReference("pending")
     val provider = AtomicReference("pending")
     val playlist = AtomicReference("pending")
@@ -326,6 +359,7 @@ private class StreamDiscovery {
         Log.w("TVRemotePlayback", "Stream discovery failed: page=$pageStatus provider=$providerStatus playlist=$playlistStatus")
         playlistError.get()?.let { return it }
         val cause = when {
+            pageStatus == "timeout" -> "$server didn’t respond in time, even after a retry. Check whether its page opens in your phone’s browser."
             pageStatus != "pending" && !pageStatus.startsWith("2") -> "Couldn’t load the video page ($pageStatus)."
             !episodeOpened -> "This server couldn’t locate the selected episode."
             playlistStatus != "pending" -> "Couldn’t read the video playlist ($playlistStatus)."

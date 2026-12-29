@@ -321,8 +321,8 @@ function render(){
   const profile=snapshot?.profile;
   $('#welcome').hidden=Boolean(profile);$('#configured').hidden=!profile;
   const waiting=Boolean(access)&&!helperOnline&&!snapshot;
-  $('#welcome h2').textContent=waiting?reconnectText:'Connect your Samsung TV';
-  $('#welcome p:not(.help)').textContent=waiting?retryHelp:'Control your Samsung TV from this browser.';
+  $('#welcome h2').textContent=waiting?reconnectText:'Connect your TV';
+  $('#welcome p:not(.help)').textContent=waiting?retryHelp:'Control your Samsung or LG webOS TV from this browser.';
   $('#first-connect').hidden=waiting;
   $('#first-connect').disabled=!helperOnline;
   $('#welcome .help').textContent=waiting?'Stay on the same Wi-Fi as your remote server.':'Keep the TV and server on the same network. You’ll approve the first connection on your TV.';
@@ -537,7 +537,7 @@ function showTVPicker(){
   connectionFlow=null;
   const p=snapshot?.profile;
   connectionContent('Choose your TV',
-    '<p class="sheet-intro">Turn your Samsung TV on and connect it to the same Wi-Fi as your phone and PC.</p>'+
+    '<p class="sheet-intro">Turn your Samsung or LG webOS TV on and connect it to the same Wi-Fi as your phone and PC.</p>'+
     (p?'<div class="saved-device">'+tvChoice(p,tvEnabled()?'Connected · open remote':'Saved TV · tap to reconnect','saved-tv')+
     '<button class="text-action" id="edit-tv-details">Edit saved TV details</button></div>':'')+
     '<div id="discovery-results" class="device-results" aria-live="polite"></div>'+
@@ -554,7 +554,7 @@ function showTVPicker(){
 async function findTVs(){
   const version=++discoveryVersion,button=$('#search-tvs'),results=$('#discovery-results');
   button.disabled=true;button.textContent='Searching your network…';
-  results.innerHTML='<div class="discovery-empty"><img src="/icons/wifi.svg" alt=""><p>Looking for Samsung TVs</p><small>This usually takes a few seconds.</small></div>';
+  results.innerHTML='<div class="discovery-empty"><img src="/icons/wifi.svg" alt=""><p>Looking for Samsung and LG webOS TVs</p><small>This usually takes a few seconds.</small></div>';
   results.setAttribute('aria-busy','true');
   try{
     const {devices}=await request('discover',{});
@@ -573,7 +573,7 @@ async function findTVs(){
 function prepareTV(p){
   connectionFlow={profile:p,stage:'ready'};
   if(p.address===snapshot?.profile?.address&&tvEnabled()){showPairing();return;}
-  const changed=snapshot?.profile&&p.address!==snapshot.profile.address;
+  const changed=snapshot?.profile&&(p.address!==snapshot.profile.address||(p.brand||'samsung')!==(snapshot.profile.brand||'samsung'));
   connectionContent('Connect to '+p.name,
     connectionIcon('tv')+'<p class="connection-instruction">Ready to connect</p>'+
     '<p class="sheet-intro">If a permission message appears on your TV, select <strong>Allow</strong> for TV Remote.</p>'+
@@ -584,8 +584,8 @@ function prepareTV(p){
   $('#choose-another').onclick=showTVPicker;
 }
 async function connectSelected(p,button){
-  const same=p.address===snapshot?.profile?.address&&p.name===snapshot.profile.name&&p.mac===snapshot.profile.mac;
-  if(await action(same?'connect':'profile',same?{}:{name:p.name,address:p.address,mac:p.mac||'',connect:true},button)){
+  const same=p.address===snapshot?.profile?.address&&p.name===snapshot.profile.name&&p.mac===snapshot.profile.mac&&(p.brand||'samsung')===(snapshot.profile.brand||'samsung');
+  if(await action(same?'connect':'profile',same?{}:{name:p.name,address:p.address,mac:p.mac||'',brand:p.brand||'samsung',connect:true},button)){
     originalForm=formValue();connectionFlow={profile:p,stage:'pairing'};showPairing();
   }
 }
@@ -614,11 +614,12 @@ function manualTV(saved=true){
   connectionFlow=null;
   const p=saved?snapshot?.profile||{name:'Samsung TV',address:'',mac:''}:{name:'Samsung TV',address:'',mac:''};
   connectionContent('TV details','<form id="tv-form"><p class="sheet-intro">Use this when your TV doesn’t appear in the network search.</p>'+
+  '<label for="tv-brand">TV brand</label><select id="tv-brand" name="brand"><option value="samsung"'+(p.brand!=='lg'?' selected':'')+'>Samsung</option><option value="lg"'+(p.brand==='lg'?' selected':'')+'>LG webOS</option></select>'+
   '<label for="tv-label">TV name</label><input id="tv-label" name="name" maxlength="60" required value="'+esc(p.name)+'">'+
   '<label for="tv-address">TV IP address</label><input id="tv-address" name="address" type="text" inputmode="decimal" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="192.168.0.25" value="'+esc(p.address)+'">'+
   '<p class="help">Find it in the TV’s network settings. Menu names vary by model.</p>'+
   '<label for="tv-mac">TV MAC address <span class="help">(optional)</span></label><input id="tv-mac" name="mac" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AA:BB:CC:DD:EE:FF" value="'+esc(p.mac)+'">'+
-  '<p class="help">Enables Wake TV when supported. A different TV address replaces the saved pairing and custom shortcuts.</p><button type="submit" class="primary wide" id="save-tv">Save and connect</button></form>','tv',2);
+  '<p class="help">For LG, enable LG Connect Apps if available. Wake needs the TV MAC and Mobile TV On (LG) or Power On with Mobile (Samsung). Switching TVs replaces the pairing and shortcuts.</p><button type="submit" class="primary wide" id="save-tv">Save and connect</button></form>','tv',2);
   $('#tv-form').onsubmit=async event=>{
     event.preventDefault();await connectSelected(Object.fromEntries(new FormData(event.target)),$('#save-tv'));
   };
@@ -651,10 +652,54 @@ $('#touchpad').addEventListener('pointerdown',event=>{if(!tvEnabled()||!event.is
 $('#touchpad').addEventListener('pointercancel',()=>gesture=null);
 $('#touchpad').addEventListener('pointerup',event=>{if(!gesture||gesture.id!==event.pointerId)return;const x=event.clientX-gesture.x,y=event.clientY-gesture.y;gesture=null;tapFeedback();sendKey(Math.max(Math.abs(x),Math.abs(y))<18?'ENTER':Math.abs(x)>Math.abs(y)?(x>0?'RIGHT':'LEFT'):(y>0?'DOWN':'UP'));});
 $('#touchpad').addEventListener('click',event=>{if(event.detail===0&&tvEnabled())sendKey('ENTER');});
+const remoteKeys=new Map([
+  ['ArrowUp','UP'],['ArrowDown','DOWN'],['ArrowLeft','LEFT'],['ArrowRight','RIGHT'],
+  ['Enter','ENTER'],['Backspace','RETURN'],['Home','HOME'],
+  ['+','VOLUP'],['=','VOLUP'],['-','VOLDOWN'],['m','MUTE'],
+  ['PageUp','CHUP'],['PageDown','CHDOWN'],['p','PLAY'],['k','PAUSE'],
+  ...Array.from({length:10},(_,i)=>[String(i),String(i)]),
+]);
+const repeatableRemoteKeys=new Set(['UP','DOWN','LEFT','RIGHT','VOLUP','VOLDOWN','CHUP','CHDOWN']);
+let keyboardControls=storage.get('remote-keyboard')!=='false';
+let keyboardRequests=0,lastKeyboardSend=-Infinity;
+$('#keyboard-shortcuts').onclick=()=>{
+  openSheet('keyboard-shortcuts','Keyboard shortcuts',`
+    <p class="sheet-intro">Use these keys while the remote screen is open and your TV is connected.</p>
+    <div class="settings-group"><label class="switch-row" for="keyboard-controls">
+      <span><strong>Keyboard controls</strong></span><input id="keyboard-controls" type="checkbox" role="switch">
+    </label></div>
+    <dl class="pc-shortcut-list">
+      <dt>Navigate</dt><dd><kbd>Arrow keys</kbd></dd>
+      <dt>Select</dt><dd><kbd>Enter</kbd></dd>
+      <dt>Back on TV</dt><dd><kbd>Backspace</kbd></dd>
+      <dt>TV Home</dt><dd><kbd>Home</kbd></dd>
+      <dt>Volume up / down</dt><dd><kbd>+</kbd> <kbd>−</kbd></dd>
+      <dt>Mute</dt><dd><kbd>M</kbd></dd>
+      <dt>Channel up / down</dt><dd><kbd>Page Up</kbd> <kbd>Page Down</kbd></dd>
+      <dt>Play / pause</dt><dd><kbd>P</kbd> <kbd>K</kbd></dd>
+      <dt>Number keys</dt><dd><kbd>0–9</kbd></dd>
+    </dl>
+    <p class="help">When a button is focused, Enter activates that button.</p>`);
+  const toggle=$('#keyboard-controls');
+  if(!toggle)return;
+  toggle.checked=keyboardControls;
+  toggle.onchange=()=>{keyboardControls=toggle.checked;storage.set('remote-keyboard',String(keyboardControls));};
+};
 document.addEventListener('keydown',event=>{
-  if(sheet.open||view!=='remote'||!tvEnabled()||['INPUT','TEXTAREA','SELECT','BUTTON'].includes(event.target.tagName)||event.ctrlKey||event.metaKey||event.altKey)return;
-  const keys={ArrowUp:'UP',ArrowDown:'DOWN',ArrowLeft:'LEFT',ArrowRight:'RIGHT',Enter:'ENTER',Backspace:'RETURN'};
-  if(keys[event.key]){event.preventDefault();sendKey(keys[event.key]);}
+  if(!keyboardControls||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||
+    (event.shiftKey&&event.key!=='+')||document.hidden||sheet.open||view!=='remote'||!tvEnabled())return;
+  const target=event.target;
+  if(target.isContentEditable||target.closest?.('input,textarea,select,[role="textbox"],[role="slider"],[role="listbox"],[role="combobox"],[role="spinbutton"]'))return;
+  if(event.key==='Enter'&&target.closest?.('button,a[href],summary,[role="button"],[role="link"]'))return;
+  const key=remoteKeys.get(event.key)||remoteKeys.get(event.key.toLowerCase());
+  if(!key)return;
+  event.preventDefault();
+  const now=performance.now();
+  if(event.repeat&&(!repeatableRemoteKeys.has(key)||keyboardRequests||now-lastKeyboardSend<120))return;
+  lastKeyboardSend=now;
+  keyboardRequests++;
+  tapFeedback();
+  void sendKey(key).finally(()=>{keyboardRequests--;});
 });
 function moreControls(){
   const key=(label,value)=>'<button class="key" data-key="'+value+'">'+label+'</button>';
@@ -724,9 +769,9 @@ function shortcutOverview(){
 function shortcutEditor(){
   connectionContent('Add a shortcut',
     '<button id="back-shortcuts" class="text-action shortcut-back"><img src="/icons/arrow-left.svg" alt="">Back to shortcuts</button>'+
-    '<form id="shortcut-form"><p class="sheet-intro">For apps with a known Samsung app ID. This adds a remote button; it doesn’t install an app.</p>'+
+    '<form id="shortcut-form"><p class="sheet-intro">For apps with a known TV app ID. This adds a remote button; it doesn’t install an app.</p>'+
     '<label for="app-name">App name</label><input id="app-name" name="name" required maxlength="60" placeholder="Name on your remote">'+
-    '<label for="app-id">Samsung app ID</label><input id="app-id" name="appID" required maxlength="160" autocapitalize="none" spellcheck="false" placeholder="Samsung app ID">'+
+    '<label for="app-id">TV app ID</label><input id="app-id" name="appID" required maxlength="160" autocapitalize="none" spellcheck="false" placeholder="TV app ID">'+
     '<label for="launch-mode">Launch mode</label><select id="launch-mode" name="mode"><option value="deep">Standard (deep link)</option><option value="native">Native launch</option></select>'+
     '<p class="help">Keep Standard unless the app’s instructions specify native launch.</p>'+
     '<button class="primary wide" id="save-app">Save shortcut</button></form>','shortcuts',2);

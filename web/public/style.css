@@ -433,6 +433,9 @@ button, .rocker { background-origin: border-box; background-repeat: no-repeat; }
 #settings-screen .settings-actions:not(:has(button:not([hidden]))) { display: none; }
 #connection-message:empty { display: none; }
 .settings-secondary { margin-bottom: 20px; }
+.pc-shortcut-list { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: baseline; font-size: .9rem; }
+.pc-shortcut-list dd { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin: 0; }
+.pc-shortcut-list kbd { padding: 2px 7px; border-radius: 6px; background: var(--surface); white-space: nowrap; }
 .connection-tools { margin-top: 24px; }
 .connection-tools > .help { margin: 10px 0 24px; }
 .connection-tools > .danger { background: transparent; }
@@ -612,6 +615,11 @@ input,textarea,[contenteditable="true"],[contenteditable="true"] *{-webkit-user-
 .movie-preview-heading h3{font-size:1.45rem;line-height:1.16;letter-spacing:-.5px;margin:0 0 10px;overflow-wrap:anywhere;}
 .movie-preview-heading p{font-size:.84rem;color:var(--muted);margin:0;}
 .movie-synopsis{font-size:.9rem;color:var(--muted);line-height:1.7;margin:0 0 24px;overflow-wrap:anywhere;}
+.quality-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;font-size:.85rem;}
+.quality-summary strong{font-weight:550;}
+.movie-options .quality-summary{display:grid;align-content:end;margin:0;font-size:.78rem;}
+.movie-options .quality-summary strong{display:flex;align-items:center;min-height:48px;font-size:.85rem;}
+.movie-options:has(>div:only-child){grid-template-columns:1fr;}
 .movie-options{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
 :is(#sheet-body,.screen-outgoing) .movie-options label{margin:0;font-size:.78rem;font-weight:500;}
 .movie-options select{margin-top:8px;font-size:.85rem;border:0;min-height:48px;}
@@ -1291,3 +1299,6 @@ button[data-volume-held]{opacity:.75;transform:scale(.97);}
 }
 
 #sheet[data-kind="cast"] .movie-preview-heading h3{font-size:clamp(1.4rem,7.7vw,2.1rem);text-wrap:balance}
+
+#sheet #catalog-paste{min-height:44px;padding:0;background:none;font-size:.82rem}
+.catalog-search-footer{column-gap:10px}

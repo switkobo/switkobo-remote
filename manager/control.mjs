@@ -94,7 +94,7 @@ async function run(){
     const upload=action==='deploy'?await receive():null;
     const result=await publish(upload,{start,stop,verify:v=>verifyLive(v,api,server),before:async()=>{
       const state=await api('state');
-      if(state.cast?.state==='playing'||state.cast?.state==='paused')throw Error('Stop video playback before deploying.');
+      if(['loading','buffering','playing','paused'].includes(state.cast?.state)||state.cast?.busy)throw Error('Stop video playback before deploying.');
     }});
     return {...await status(),result};
   }

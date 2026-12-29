@@ -11,12 +11,12 @@ export function certificateHash(raw) { return createHash('sha256').update(raw).d
 
 // The TLS connection is handed to HTTP only after its leaf certificate is checked.
 // TOFU is restricted to one private literal address; persist only after TV approval.
-export function tvAgent(address, expected, observed, connectTLS = tls.connect, timeoutMs = 8000) {
+export function tvAgent(address, expected, observed, connectTLS = tls.connect, port = 8002, timeoutMs = 8000) {
   localAddress(address);
   const agent = new https.Agent({keepAlive:false});
   agent.createConnection = (_options, callback) => {
     let finished = false;
-    const socket = connectTLS({host:address, port:8002, rejectUnauthorized:false});
+    const socket = connectTLS({host:address, port, rejectUnauthorized:false});
     const finish = (error) => {
       if (finished) return;
       finished = true; socket.setTimeout(0);
@@ -113,7 +113,7 @@ export class SamsungTV {
     const saved = this.store.data.pairing?.address === profile.address ? this.store.data.pairing : null;
     let fingerprint;
     const fast = saved?.token && Date.now()<this.fastUntil;
-    this.agent = tvAgent(profile.address, saved?.certificate, value => { fingerprint = value; },tls.connect,fast?3000:8000);
+    this.agent = tvAgent(profile.address, saved?.certificate, value => { fingerprint = value; },tls.connect,8002,fast?3000:8000);
     const url = new URL(`wss://${profile.address}:8002/api/v2/channels/samsung.remote.control`);
     // Keep existing TV pairing identity; new pairings use the app’s public name.
     const clientName=saved?.token?(saved.clientName==='TV Remote'?'TV Remote':'Switkobo Remote'):'TV Remote';

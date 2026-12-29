@@ -20,8 +20,8 @@ test('episode errors preserve series and season, and retry restores episode sele
 });
 test('details arriving do not replace a focused control or shift it to another action',async({page})=>{
  await page.route('**/api/catalog/details',async route=>{await new Promise(r=>setTimeout(r,500));await route.continue();});await page.getByLabel('Title',{exact:true}).fill('Breaking Bad');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-tv-1396').click();
- await page.locator('#movie-preview-quality-picker').scrollIntoViewIfNeeded();await page.locator('#movie-preview-quality-picker').focus();await expect(page.locator('#movie-play')).toBeEnabled();await expect(page.locator('#movie-preview-quality-picker')).toBeFocused();
- const box=await page.locator('#movie-preview-quality-picker').boundingBox();expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('[role="combobox"]')?.id,{x:box.x+box.width/2,y:box.y+box.height/2})).toBe('movie-preview-quality-picker');
+ await page.locator('#movie-provider-picker').scrollIntoViewIfNeeded();await page.locator('#movie-provider-picker').focus();await expect(page.locator('#movie-play')).toBeEnabled();await expect(page.locator('#movie-provider-picker')).toBeFocused();
+ const box=await page.locator('#movie-provider-picker').boundingBox();expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('[role="combobox"]')?.id,{x:box.x+box.width/2,y:box.y+box.height/2})).toBe('movie-provider-picker');
 });
 
 test('episode controls and the play action stay reachable at narrow phone sizes',async({page})=>{

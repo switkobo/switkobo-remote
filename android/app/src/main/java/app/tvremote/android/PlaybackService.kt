@@ -29,7 +29,7 @@ internal class PhonePlayback(private val app: Context) {
     private var last = json("state" to "idle")
     private var serviceWanted = false
     private data class Session(val id: String, val title: String, val page: String, val tv: TvProfile, val item: JSONObject,
-        val player: SamsungPlayback, var position: Double, var requested: Int, var state: String = "loading",
+        val player: TvPlayback, var position: Double, var requested: Int, var state: String = "loading",
         var message: String = "Opening video…", var busy: Boolean = true, var source: VideoSource? = null,
         var quality: Int = 0, var duration: Double = 0.0, var relay: PhoneMediaRelay? = null, var uri: String? = null,
         var preparing: PhoneMediaRelay? = null, var offset: Double = 0.0, var caption: String = "off", var delay: Double = 0.0,
@@ -51,7 +51,9 @@ internal class PhonePlayback(private val app: Context) {
         "key" -> {
             val key = data.optString("key").removePrefix("KEY_")
             if (key !in listOf("MUTE", "VOLUP", "VOLDOWN")) throw PlaybackError("Unsupported playback key.")
-            model.key(key)
+            if (key == "VOLUP" || key == "VOLDOWN") {
+                if (!model.volumeStep(key)) throw PlaybackError("The TV did not confirm the volume change.")
+            } else model.key(key)
             snapshot(model)
         }
         "subtitles/settings" -> if (data.length() == 0) subtitles.status() else subtitles.configure(data)
@@ -81,7 +83,7 @@ internal class PhonePlayback(private val app: Context) {
     }
 
     private fun snapshot(model: TvRemoteModel): JSONObject = json("profile" to model.profile?.let {
-        json("name" to it.name, "address" to it.address, "mac" to it.mac)
+        json("name" to it.name, "address" to it.address, "mac" to it.mac, "brand" to it.brand)
     }, "state" to model.state, "message" to model.status, "autoReconnect" to model.reconnect, "paired" to (model.profile != null),
         "shortcuts" to JSONArray(), "apps" to JSONArray(), "cast" to (active?.let(::cast) ?: last),
         "catalog" to json("version" to 3), "library" to history.status(), "subtitles" to subtitles.status(),
@@ -96,7 +98,7 @@ internal class PhonePlayback(private val app: Context) {
 
     private fun start(data: JSONObject, model: TvRemoteModel) {
         if (active != null) throw PlaybackError("Stop the current video before starting another.", 409)
-        val tv = model.profile?.takeIf { model.state == "connected" } ?: throw PlaybackError("Connect to your Samsung TV first.")
+        val tv = model.profile?.takeIf { model.state == "connected" } ?: throw PlaybackError("Connect to your TV first.")
         val saved = data.optString("libraryKey").takeIf(String::isNotEmpty)?.let {
             history.get(it) ?: throw PlaybackError("The saved title is no longer in history.", 404)
         }
@@ -119,7 +121,7 @@ internal class PhonePlayback(private val app: Context) {
         item.put("key", key).put("page", page)
         val title = item.optString("title").ifBlank { "Video" }
         item.put("title", title)
-        val session = Session(UUID.randomUUID().toString(), title, page, tv, item, SamsungPlayback(tv.address),
+        val session = Session(UUID.randomUUID().toString(), title, page, tv, item, TvPlayback(tv.address, tv.brand),
             prior?.number("position") ?: 0.0, requested, resumeCaption = prior?.optString("subtitleLabel").orEmpty(),
             duration = prior?.number("duration") ?: 0.0)
         serviceWanted = true
@@ -133,12 +135,16 @@ internal class PhonePlayback(private val app: Context) {
             try {
                 val resolver = SourceResolver(app)
                 val source = try {
-                    resolver.open(page, title, season, episode, discoveryTimeout = if (alternate == null) 45_000 else 30_000)
+                    resolver.open(page, title, season, episode, discoveryTimeout = if (alternate == null) 45_000 else 30_000) {
+                        if (active === session) session.message = it
+                    }
                 } catch (failure: MissingPlaylist) {
                     if (alternate == null) throw failure
                     val server = if (alternate.host == "cinejoy.pk") "Server 1" else "Server 2"
                     session.message = "Trying $server for this episode…"
-                    val backup = resolver.open(alternate.toString(), title, season, episode)
+                    val backup = resolver.open(alternate.toString(), title, season, episode) {
+                        if (active === session) session.message = it
+                    }
                     item.put("page", alternate.toString())
                     backup
                 }
@@ -274,6 +280,18 @@ internal class PhonePlayback(private val app: Context) {
                 }
             }
         }
+    }
+
+    suspend fun sendPlaybackKey(key: String, model: TvRemoteModel) {
+        require(key == "PLAY" || key == "PAUSE")
+        val session = active?.takeIf { it.tv.address == model.profile?.address && !it.ending }
+        if (session == null) {
+            model.key(key)
+            return
+        }
+        control(json("id" to session.id, "action" to if (key == "PLAY") "play" else "pause"))
+        loadJob?.join()
+        session.transitionError.takeIf(String::isNotBlank)?.let { throw PlaybackError(it) }
     }
 
     private suspend fun control(input: JSONObject) {

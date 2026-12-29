@@ -21,7 +21,8 @@ private fun String.tag(name: String) = Regex("<(?:\\w+:)?$name(?:\\s[^>]*)?>([^<
 private fun duration(value: String) = value.takeIf { it.matches(Regex("""\d{1,3}:\d{2}:\d{2}(?:\.\d+)?""")) }?.let(::subtitleTime)
 private class ReceiverError(val code: String) : Exception()
 
-internal class SamsungPlayback(private val address: String) {
+internal class TvPlayback(private val address: String, private val brand: String = "samsung") {
+    private var endpoint: String? = null
     private val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
         .callTimeout(5, TimeUnit.SECONDS).build()
 
@@ -73,10 +74,13 @@ internal class SamsungPlayback(private val address: String) {
     }
 
     private suspend fun soap(action: String, vararg args: Pair<String, String>): String = withContext(Dispatchers.IO) {
-        if (!privateAddress(address)) throw PlaybackError("Connect to your Samsung TV first.")
+        if (!privateAddress(address)) throw PlaybackError("Connect to your TV first.")
+        if (endpoint == null) endpoint = if (brand == "lg") findLgRenderer(address)
+            else "http://$address:9197/upnp/control/AVTransport1"
+        val target = endpoint?.let { tvHttpUrl(it, address) } ?: throw PlaybackError("The TV returned an invalid video receiver.")
         val params = args.joinToString("") { (name, value) -> "<$name>" + xml(value) + "</$name>" }
         val content = """<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:u="$AV_TRANSPORT"><s:Body><u:$action><InstanceID>0</InstanceID>$params</u:$action></s:Body></s:Envelope>"""
-        val request = Request.Builder().url("http://$address:9197/upnp/control/AVTransport1")
+        val request = Request.Builder().url(target)
             .header("SOAPAction", "\"$AV_TRANSPORT#$action\"")
             .post(content.toRequestBody("text/xml; charset=utf-8".toMediaType())).build()
         try {

@@ -39,3 +39,10 @@ android/local.properties
 *.keystore
 *.p12
 *.pfx
+
+# Local helper certificates and private exports
+*.key
+*.pem
+*.cer
+*.crt
+*.tgz

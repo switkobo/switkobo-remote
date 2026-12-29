@@ -224,7 +224,7 @@ internal fun rewritePlaylist(text: String, base: HttpUrl, localize: (HttpUrl) ->
 }
 
 private fun localInterface(tv: String): String {
-    if (!privateAddress(tv)) throw PlaybackError("Connect to your Samsung TV first.")
+    if (!privateAddress(tv)) throw PlaybackError("Connect to your TV first.")
     fun addressInt(bytes: ByteArray) = java.nio.ByteBuffer.wrap(bytes).int
     val target = addressInt(java.net.InetAddress.getByName(tv).address)
     return NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { it.interfaceAddresses }
