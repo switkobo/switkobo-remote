@@ -227,7 +227,12 @@ function noticeState(element){if(!noticeStates.has(element))noticeStates.set(ele
 function dismissNotice(element,immediate=false){
  const state=noticeState(element),token=++state.token;clearTimeout(state.timer);state.timer=null;state.deadline=0;state.closing=true;activeMotion.get(element)?.cancel();
  const animation=!immediate&&!element.hidden?animateUI(element,[{opacity:1},{opacity:0}],noticeTimings.exit,{id:'toast-exit'}):null;
- const finish=()=>{if(state.token===token){element.hidden=true;state.closing=false;}};
+ const finish=()=>{
+  if(state.token!==token)return;
+  // Release focus before the same button can be reused for a new message.
+  if(element.contains(document.activeElement))document.activeElement.blur();
+  if(state.token===token){element.hidden=true;state.closing=false;}
+ };
  if(animation)animation.finished.then(finish,()=>{});else finish();
 }
 function expireNotice(element){const state=noticeState(element);state.timer=null;if(element.hidden||!state.deadline||element.contains(document.activeElement))return;dismissNotice(element);}
