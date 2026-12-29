@@ -13,7 +13,7 @@
  function html(){
   if(!helperOnline&&!status())return '<p class="sheet-intro">Keep your PC awake with Start Remote running, then reconnect to use YouTube search.</p>';
   if(!status())return '<p class="sheet-intro">YouTube search needs the updated PC helper. Restart Start Remote after watching, then reopen this screen.</p>';
-  if(!snapshot?.profile)return '<p class="sheet-intro">Connect your Samsung TV first, then link YouTube here.</p>';
+  if(!snapshot?.profile)return '<p class="sheet-intro">Connect your TV first, then link YouTube here.</p>';
   if(!status().linked)return '<p class="sheet-intro">Link YouTube once. Everyone using this PC helper can then search from their phone.</p>'+
    '<p class="help youtube-instructions">On '+esc(snapshot.profile.name)+', open YouTube’s Settings and choose <strong>Add a device</strong> or <strong>Link with TV code</strong>.</p>'+
    '<form id="youtube-link-form"><label for="youtube-code">YouTube TV code</label><input id="youtube-code" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="123 456 789 012" aria-describedby="youtube-code-help" value="'+esc(ui.code)+'">'+

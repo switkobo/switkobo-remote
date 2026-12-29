@@ -15,8 +15,8 @@ android {
         manifestPlaceholders["appLabel"] = "TV Remote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.2.9"
+        versionCode = 23
+        versionName = "0.3.10"
         // Every advertised ABI must include the native playback engine.
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }

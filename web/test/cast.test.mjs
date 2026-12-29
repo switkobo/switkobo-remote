@@ -296,3 +296,290 @@ test('background subtitle discovery preserves imported IDs and discards late res
  const source=new MovieSource();source.page={frames:()=>[frame]};source.subtitles=[{id:'ext-stable',label:'Imported',text:'private cue'}];const loading=source.discoverSubtitles(new Map(),new Set());await new Promise(r=>setImmediate(r));release();await loading;assert.deepEqual(source.subtitles.map(t=>t.id),['0','ext-stable']);assert.equal(source.subtitleStatus,'ready');
  const late=source.discoverSubtitles(new Map(),new Set());await new Promise(r=>setImmediate(r));await source.close();release();await late;assert.deepEqual(source.subtitles.map(t=>t.id),['0','ext-stable']);
 });
+function adaptiveFixture(t,ratio=0){
+ const f=fixture(t),prepared=[],reserves=[];
+ Object.assign(f.source,{quality:720,qualities:[360,480,720],initialRatio:ratio,
+   pressure:()=>({slow:true,ahead:3}),
+   reserve:async(index,seconds)=>reserves.push([index,seconds]),
+   prepareQuality:async(height,position)=>{prepared.push([height,position]);return {...f.source,quality:height,initialRatio:0};}});
+ f.cast.start({url:'https://movy.sx/movie/1'});
+ return {...f,prepared,reserves};
+}
+test('startup reserve grows only on slower links and steps down before a severe stall',async t=>{
+ for(const [ratio,expected] of [[0.15,720],[0.6,720],[1.2,480]]){
+  const f=adaptiveFixture(t,ratio);await f.cast.job;
+  assert.equal(f.cast.data.quality,expected);
+  assert.deepEqual(f.reserves,ratio<0.5?[]:[[0,18]]);
+  assert.equal(f.cast.snapshot().qualityMode,'auto');
+ }
+});
+test('two slow polls trigger a prepared downshift, retain captions and avoid repeated changes',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ f.setState('PLAYING',18);await c.refresh();assert.equal(f.prepared.length,0);
+ c.data.subtitle='0';c.data.subtitleDelay=1;
+ f.setState('PLAYING',19);await c.refresh();
+ assert.deepEqual(f.prepared,[[480,19]]);assert.equal(c.data.quality,480);
+ assert.equal(c.offset,18);assert.equal(c.data.subtitle,'0');assert.equal(c.data.subtitleDelay,1);
+ c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ f.setState('PLAYING',2);await c.refresh();await c.refresh();assert.equal(f.prepared.length,1);
+});
+test('recovery backs up to a previous segment and avoids immediate retry loops',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ c.source.qualities=[720];
+ f.setState('PLAYING',31);await c.refresh();c.disconnectedAt=Date.now();
+ const before=c.uri;f.setState('STOPPED');await c.refresh();
+ assert.notEqual(c.uri,before);assert.equal(c.offset,18);assert.deepEqual(f.reserves,[[3,36]]);
+ f.setState('PLAYING',3);await c.refresh();c.disconnectedAt=Date.now();
+ f.setState('STOPPED');await c.refresh();assert.equal(c.data.state,'error');assert.equal(c.recoveries,1);
+});
+test('another starvation can recover after sustained playback',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;c.source.qualities=[720];
+ for(const time of [31,47]){
+   f.setState('PLAYING',time);await c.refresh();c.disconnectedAt=Date.now();
+   f.setState('STOPPED');await c.refresh();assert.equal(c.data.state,'buffering');
+ }
+ assert.equal(c.recoveries,2);assert.equal(c.offset,48);
+});
+test('a Samsung probe is harmless but a dropped second request ends a failed handoff early',async t=>{
+ const {EventEmitter}=await import('node:events');
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ const drop=async()=>{
+   const res=Object.assign(new EventEmitter(),{destroyed:true});
+   const request=c.handle({socket:{remoteAddress:'192.168.0.20'},method:'GET',headers:{}},res,new URL(c.uri));
+   res.emit('close');await request;
+ };
+ await drop();assert.equal(c.rejectedAt,0);
+ await drop();assert.ok(c.rejectedAt);
+ f.setState('STOPPED');await c.refresh();assert.equal(c.data.state,'buffering');
+ c.rejectedAt-=6000;await c.refresh();assert.equal(c.data.state,'error');
+ assert.match(c.data.message,/TV closed/);assert.deepEqual(f.actions,[]);
+});
+test('receiver stop without starvation and stopping during recovery never reopen the TV',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;f.source.pressure=()=>({slow:false});
+ f.setState('PLAYING',31);await c.refresh();c.disconnectedAt=Date.now();
+ f.setState('STOPPED');await c.refresh();assert.equal(c.recoveries,0);assert.equal(c.data.state,'error');
+ const g=adaptiveFixture(t),d=g.cast;await d.job;g.setState('PLAYING',31);await d.refresh();
+ d.disconnectedAt=Date.now();g.setState('STOPPED');
+ let release;d.source.prepareQuality=()=>new Promise(resolve=>{release=resolve;});
+ const pending=d.refresh();await new Promise(resolve=>setImmediate(resolve));
+ await d.control({action:'stop',id:d.data.id});release(d.source);await pending;
+ assert.equal(d.data.state,'stopped');assert.equal(d.uri,null);
+});
+test('a stalled segment leaves a second worker free to buffer later segments',async()=>{
+ const {MovieSource}=await import('../cast-source.mjs');
+ let release;const held=new Promise(resolve=>{release=resolve;});
+ const source=new MovieSource({fetchBytes:async(_,url)=>{if(url==='1')await held;return Buffer.alloc(188);}});
+ const list={segments:Array.from({length:12},(_,i)=>({start:i*4,duration:4,url:String(i)}))};
+ source.playlist=list;const stream=source.trackStream(list,0);
+ try{
+   await stream.next();await new Promise(resolve=>setImmediate(resolve));
+   assert.ok(source.jobs.has('1'));assert.ok(source.cache.has('5'));assert.ok(!source.cache.has('6'));
+ }finally{release();await stream.return();await source.close();}
+});
+test('background fetching fills a bounded window and detects late missing segments',async()=>{
+ const {MovieSource}=await import('../cast-source.mjs');
+ const source=new MovieSource({fetchBytes:async()=>Buffer.alloc(188)});
+ const list={segments:Array.from({length:40},(_,i)=>({start:i*4,duration:4,url:String(i)}))};
+ source.playlist=list;const stream=source.trackStream(list,0);
+ await stream.next();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(source.cache.size,6);assert.deepEqual(source.pressure(0),{ahead:24,slow:false});
+ source.transfers.set('6',{start:performance.now()-9000});
+ assert.equal(source.pressure(17).slow,true);assert.equal(source.pressure(1).slow,false);
+ source.lookahead=40;await stream.next();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(source.cache.size,11);assert.equal(source.pressure(17).slow,false);
+ await stream.return();await source.close();
+});
+test('automatic changes stand down if the stream catches up or the TV changes state',async t=>{
+ for(const state of ['PAUSED_PLAYBACK','PLAYING','other']){
+  const f=adaptiveFixture(t),c=f.cast;await c.job;
+  const before=c.uri;f.setState('PLAYING',19);await c.refresh();
+  if(state==='other')f.player.status=async()=>({transport:'PLAYING',uri:'different'});
+  else f.setState(state,21);
+  f.source.pressure=()=>({slow:false,ahead:22});
+  await c.adapt(c.generation,false);
+  assert.equal(c.uri,before);assert.equal(c.data.quality,720);assert.equal(c.data.busy,false);
+ }
+});
+test('a late pause at the final automatic handoff never sends Stop or Play',async()=>{
+ const player=new TVPlayer('192.168.1.3'),commands=[];
+ player.status=async()=>({uri:'original',transport:'PAUSED_PLAYBACK'});
+ player.soap=async action=>commands.push(action);
+ await assert.rejects(player.load({uri:'new',previousURI:'original',expectedTransport:'PLAYING'}),e=>e.preservePlayback);
+ assert.deepEqual(commands,[]);
+});
+test('Auto steps up one level after sustained playback and holds off on another upgrade',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ f.source.qualities=[360,480,720,900,1080];
+ f.source.pressure=()=>({slow:false,ahead:22});
+ c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ f.setState('PLAYING',1);await c.refresh();
+ f.setState('PLAYING',42);await c.refresh();assert.equal(f.prepared.length,0);
+ f.setState('PLAYING',47);await c.refresh();
+ assert.deepEqual(f.prepared,[[900,47]]);assert.equal(c.data.quality,900);
+ assert.equal(c.snapshot().qualityMode,'auto');assert.equal(c.offset,42);
+ assert.ok(c.nextUpgrade>Date.now());
+ assert.ok(c.snapshot().diagnostics.events.some(e=>e.event==='quality-upshift'));
+});
+test('Auto abandons a slow higher rendition and a pause resets the stability window',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ f.source.qualities=[720,1080];f.source.pressure=()=>({slow:false,ahead:22});
+ f.source.prepareQuality=async()=>({...f.source,quality:1080,initialRatio:1});
+ const uri=c.uri;c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ f.setState('PLAYING',1);await c.refresh();f.setState('PAUSED_PLAYBACK',12);await c.refresh();
+ assert.equal(c.stableFrom,null);
+ f.setState('PLAYING',13);await c.refresh();f.setState('PLAYING',59);await c.refresh();
+ assert.ok(c.nextUpgrade>Date.now());assert.equal(c.uri,uri);assert.equal(c.data.quality,720);
+ assert.equal(c.data.busy,false);
+});
+test('manual quality stays locked at startup, during stalls and after automatic recovery',async t=>{
+ const f=fixture(t),c=f.cast;
+ Object.assign(f.source,{quality:720,qualities:[480,720],initialRatio:1.4,pressure:()=>({slow:true,ahead:2}),
+  prepareQuality:async()=>({...f.source,quality:480})});
+ c.start({url:'https://movy.sx/movie/1',quality:720});await c.job;
+ assert.equal(c.snapshot().qualityMode,'manual');assert.equal(c.data.quality,720);
+ c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ f.setState('PLAYING',12);await c.refresh();await c.refresh();
+ assert.equal(c.data.quality,720);c.connections.clear();c.disconnectedAt=Date.now();
+ f.setState('STOPPED');await c.refresh();assert.equal(c.recoveries,1);
+ assert.equal(c.data.quality,720);assert.equal(c.data.qualityMode,'manual');
+});
+test('locking the current resolution and returning to Auto require no TV reload',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ f.setState('PLAYING',12);await c.refresh();const uri=c.uri;
+ const select=quality=>c.control({id:c.data.id,action:'quality',quality});
+ await select(720);assert.equal(c.data.qualityMode,'manual');assert.equal(c.lowerQuality(),null);
+ await select('auto');assert.equal(c.data.qualityMode,'auto');assert.equal(c.lowerQuality(),480);
+ assert.equal(c.uri,uri);assert.equal(c.data.busy,false);
+ await select(360);await c.job;assert.equal(c.data.qualityMode,'manual');assert.equal(c.data.quality,360);
+});
+test('unknown source resolution never inherits the startup target or a query parameter',async t=>{
+ const {manifestHeight}=await import('../cast-source.mjs');
+ assert.equal(manifestHeight('https://example.com/stream.m3u8?next=/720p/main'),null);
+ assert.equal(manifestHeight('https://example.com/s540p/main.m3u8'),540);
+ const f=fixture(t);f.cast.start({url:'https://movy.sx/movie/1',quality:'auto'});await f.cast.job;
+ assert.deepEqual(f.cast.snapshot().qualities,[]);assert.equal(f.cast.snapshot().quality,null);
+});
+test('resume lead-in is bounded and leaves the saved checkpoint alone until playback',async t=>{
+ const f=fixture(t),saved={position:72,completed:false};
+ f.cast.library={entries:new Map([['movie:1',saved]]),begin(){}};
+ f.cast.start({url:'https://movy.sx/movie/1',resumeLead:99});await f.cast.job;
+ assert.equal(f.cast.resume.position,57);assert.equal(saved.position,72);
+ assert.equal(f.cast.data.qualityMode,'auto');
+});
+test('retry after a rejected video preserves the checkpoint through the lead-in',async t=>{
+ const f=fixture(t),c=f.cast,saved={position:72,completed:false},writes=[];
+ c.library={entries:new Map([['movie:1',saved]]),begin(){},record(_,data){writes.push(data.position);}};
+ const input={url:'https://movy.sx/movie/1'};
+ c.start(input);await c.job;assert.equal(c.offset,72);
+ await c.finish('error','Rejected',false);
+ c.start(input);await c.job;assert.equal(c.offset,60);
+ f.setState('PLAYING',4);await c.refresh();assert.deepEqual(writes,[]);
+ f.setState('PLAYING',14);await c.refresh();assert.deepEqual(writes,[74]);
+});
+test('a silent source times out before the total download deadline',async()=>{
+ const {browserBytes}=await import('../cast-source.mjs');
+ const frame={evaluate:(fn,args)=>fn(args)};
+ const original=globalThis.fetch;
+ try{
+   globalThis.fetch=(_,opts)=>new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>reject(Error('abort'))));
+   await assert.rejects(browserBytes(frame,'https://source.example/segment',1024,30000,10),e=>e.sourceKind==='timeout');
+ }finally{globalThis.fetch=original;}
+});
+
+async function stalledTV(t){
+ const f=fixture(t),c=f.cast;
+ Object.assign(f.source,{quality:360,qualities:[360],pressure:()=>({slow:true,ahead:7})});
+ c.start({url:'https://www.movy.sx/tv/249522/3/1',media:{id:'249522',type:'tv'},quality:360});
+ await c.job;c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ f.setState('PLAYING',30);await c.refresh();await c.refresh();
+ assert.equal(c.data.state,'paused');assert.deepEqual(f.actions,['Pause']);
+ return f;
+}
+test('a refill resumes the same connection without reloading or changing quality',async t=>{
+ const f=await stalledTV(t),c=f.cast,uri=c.uri;
+ await c.refresh();assert.match(c.data.message,/Buffering/);
+ f.source.pressure=()=>({slow:false,ahead:25});await c.refresh();
+ assert.deepEqual(f.actions,['Pause','Play']);assert.equal(c.uri,uri);
+ assert.equal(f.loaded,1);assert.equal(c.data.state,'playing');assert.equal(c.hold,null);
+});
+test('a recovered original takes priority over a ready backup and manual playback is respected',async t=>{
+ const f=await stalledTV(t),c=f.cast;let closed=false;
+ c.sourceFactory=()=>({...f.source,pressure:()=>({slow:false,ahead:25}),close:async()=>{closed=true;}});
+ c.hold.started-=7000;await c.refresh();await new Promise(resolve=>setImmediate(resolve));
+ assert.ok(c.hold.ready);f.source.pressure=()=>({slow:false,ahead:23});
+ await c.refresh();assert.equal(f.loaded,1);assert.ok(closed);assert.equal(c.source,f.source);
+ const g=await stalledTV(t);g.setState('PLAYING',31);await g.cast.refresh();
+ assert.equal(g.cast.hold,null);assert.deepEqual(g.actions,['Pause']);
+});
+test('the reserve target respects the per-track memory limit',async()=>{
+ const {MovieSource}=await import('../cast-source.mjs');
+ const source=new MovieSource(),track={segments:Array.from({length:100},(_,i)=>({duration:3,url:String(i)}))};
+ source.cache.set('0',{length:300000});assert.equal(source.windowSize(track,0,120),40);
+ source.cache.set('0',{length:2000000});assert.equal(source.windowSize(track,0,120),18);
+ await source.close();
+});
+test('small AAC rounding differences do not prepend an extra four seconds at resume or quality change',async()=>{
+ const {audioSegmentAt}=await import('../cast-playlist.mjs');
+ const {MovieSource}=await import('../cast-source.mjs');
+ const source=new MovieSource(),calls=[];
+ source.playlist={segments:[80,84,88,96,100,104].map(start=>({start,duration:4,url:'v'+start}))};
+ source.audioPlaylist={segments:[80,84.010667,88,96,100.010667,104].map(start=>({start,duration:4,url:'a'+start}))};
+ source.bufferTrack=async(track,i)=>calls.push(track.segments[i].url);
+ for(const i of [1,4]){
+   const at=source.playlist.segments[i].start;
+   assert.equal(audioSegmentAt(source.audioPlaylist,at),i);
+   assert.equal(audioSegmentAt(source.audioPlaylist,at-1),i-1);
+   await source.buffer(i,2);await source.reserve(i,20);
+ }
+ assert.deepEqual(calls,['v84','a84.010667','v84','a84.010667','v100','a100.010667','v100','a100.010667']);
+ await source.close();
+});
+test('preview inspection returns actual qualities without loading the TV',async t=>{
+ const f=fixture(t);f.source.qualities=[1080,720,360,720];f.source.quality=360;
+ f.source.open=async(_,options)=>assert.equal(options.inspectOnly,true);
+ assert.deepEqual(await f.cast.availableQualities({url:'https://cinejoy.pk/movie/940009'}),{qualities:[360,720,1080]});
+ assert.equal(f.loaded,0);assert.equal(f.closed,1);assert.equal(f.cast.active(),false);
+});
+test('user pause overrides automatic resume and stop cancels a pending alternate',async t=>{
+ const f=await stalledTV(t),c=f.cast;
+ await c.control({action:'pause',id:c.data.id});
+ f.source.pressure=()=>({slow:false,ahead:30});await c.refresh();
+ assert.ok(!f.actions.includes('Play'));assert.equal(c.hold,null);
+ const g=await stalledTV(t),d=g.cast;let release,closed=false;
+ d.sourceFactory=()=>({...g.source,open:()=>new Promise(resolve=>{release=resolve;}),close:async()=>{closed=true;}});
+ d.hold.started-=7000;await d.refresh();await d.control({action:'stop',id:d.data.id});
+ release();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(closed,true);assert.equal(g.loaded,1);assert.equal(d.data.state,'stopped');
+});
+test('a backup must match runtime, manual quality and episode and retain subtitles',async t=>{
+ for(const [duration,quality,accepted] of [[100,360,false],[120,720,false],[120,360,true]]){
+   const f=await stalledTV(t),c=f.cast;let page;
+   const backup={...f.source,playlist:{...f.source.playlist,duration},quality,subtitles:[],
+     pressure:()=>({slow:false,ahead:30}),open:async url=>{page=url;}};
+   c.sourceFactory=()=>backup;c.data.subtitle='0';c.hold.started-=7000;
+   await c.refresh();await new Promise(resolve=>setImmediate(resolve));await c.refresh();
+   assert.equal(page,'https://cinejoy.pk/watch/tv/249522/3/1');
+   assert.equal(f.loaded,accepted?2:1);assert.equal(c.source,accepted?backup:f.source);
+   if(accepted){
+     assert.equal(c.data.subtitle,'0');assert.equal(c.watch.key,'tv:249522:3:1');
+     assert.equal(c.watch.provider,'cinejoy');assert.equal(c.offset,30);
+     assert.equal(backup.subtitles[0].label,'English');
+   }
+ }
+});
+test('transport padding only fills temporary gaps between complete MPEG-TS packets',async()=>{
+ const {transportGuard}=await import('../cast-relay.mjs');
+ let time=0;const guard=transportGuard({now:()=>time}),chunks=[];
+ guard.on('data',chunk=>chunks.push(chunk));
+ try{
+   const packet=Buffer.alloc(188);packet[0]=0x47;
+   time=3000;guard.pad();assert.equal(chunks.length,0);
+   guard.write(packet.subarray(0,90));time+=3000;guard.pad();assert.equal(chunks.length,1);
+   guard.write(packet.subarray(90));guard.pad();assert.equal(chunks.length,2);
+   time+=3000;guard.pad();assert.equal(chunks.length,3);assert.equal(chunks[2].length,188);
+   assert.deepEqual([...chunks[2].subarray(0,4)],[0x47,0x1f,0xff,0x10]);
+   time+=61000;guard.pad();assert.equal(chunks.length,3);
+   guard.write(Buffer.alloc(188));time+=3000;guard.pad();assert.equal(chunks.length,4);
+ }finally{guard.destroy();}
+});

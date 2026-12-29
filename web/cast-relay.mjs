@@ -1,16 +1,39 @@
 import {spawn} from 'node:child_process';
-import {Readable} from 'node:stream';
+import {Readable,Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import ffmpeg from 'ffmpeg-static';
 import {RemoteError} from './protocol.mjs';
+import {audioSegmentAt} from './cast-playlist.mjs';
 
+// Only pad FFmpeg's 188-byte transport stream between complete packets.
+// PID 0x1fff carries no media or timestamps. Never queue padding behind
+// a slow receiver, pad startup, or conceal an indefinite source outage.
+export function transportGuard({now=Date.now}={}){
+ const padding=Buffer.alloc(188,0xff);padding.set([0x47,0x1f,0xff,0x10]);
+ let last=null,offset=0,valid=true,timer;
+ const guard=new Transform({
+   transform(chunk,encoding,done){
+     for(let i=(188-offset)%188;i<chunk.length;i+=188)if(chunk[i]!==0x47){valid=false;break;}
+     offset=(offset+chunk.length)%188;last=now();done(null,chunk);
+   },
+   flush(done){clearInterval(timer);done();},
+   destroy(error,done){clearInterval(timer);done(error);}
+ });
+ guard.pad=()=>{
+   if(!valid||offset||last===null||guard.destroyed||guard.writableEnded||guard.readableLength||!guard.readableFlowing)return;
+   const gap=now()-last;
+   if(gap>=2000&&gap<=60000)guard.push(padding);
+ };
+ timer=setInterval(guard.pad,1000);timer.unref();
+ return guard;
+}
 // Start the converter while the current TV stream is still healthy. Its paused
 // stdout and OS pipes provide bounded backpressure until the TV requests it.
 export function createMediaRelay({source,index,offset,subtitleDirectory,spawnProcess=spawn,timeout=20000,initialBurst=12,onDiagnostic=()=>{}}){
  // Allow the receiver to fill its startup buffer without waiting for the
  // real-time input clock. Backpressure still bounds memory while it connects.
  const inputOptions=playlist=>['-probesize','2000000','-analyzeduration','1000000','-re','-readrate_initial_burst',String(initialBurst),'-f',playlist.init?'mov':'mpegts'];
- const audio=source.audioPlaylist,audioIndex=audio?Math.max(0,audio.segments.findLastIndex(s=>s.start<=offset)):0;
+ const audio=source.audioPlaylist,audioIndex=audio?audioSegmentAt(audio,offset):0;
  const encoding=subtitleDirectory?['-vf','subtitles=captions.srt','-c:v','libx264','-preset','veryfast','-crf','21','-c:a','copy']:['-c','copy'];
  const child=spawnProcess(ffmpeg,['-hide_banner','-loglevel','error','-protocol_whitelist','pipe',...inputOptions(source.playlist),'-i','pipe:0',...(audio?['-isync','0',...inputOptions(audio),'-i','pipe:3']:[]),'-map','0:v:0','-map',audio?'1:a:0':'0:a:0',...encoding,'-avoid_negative_ts','make_zero','-muxdelay','0','-flush_packets','1','-f','mpegts','pipe:1'],{windowsHide:true,cwd:subtitleDirectory||undefined,stdio:audio?['pipe','pipe','pipe','pipe']:['pipe','pipe','pipe']});
  const output=child.stdout,inputs=[];let closed=false,settled=false,resolveReady,rejectReady,reason='converter-failed',stderrTail='';

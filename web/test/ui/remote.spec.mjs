@@ -67,7 +67,7 @@ test('custom app shortcuts can be saved, launched and removed in settings',async
  await page.getByRole('button',{name:/App shortcuts/}).click();
  await page.getByRole('button',{name:'Add a shortcut manually',exact:true}).click();
  await page.getByLabel('App name',{exact:true}).fill('YouTube');
- await page.getByLabel('Samsung app ID').fill('test.youtube');
+ await page.getByLabel('TV app ID').fill('test.youtube');
  await page.getByRole('button',{name:'Save shortcut',exact:true}).click();
  await page.locator('#saved-apps').getByRole('button',{name:'YouTube',exact:true}).click();
  expect((await(await request.get('/__test/commands')).json())[0].app.appID).toBe('test.youtube');
@@ -435,7 +435,7 @@ test('shortcut manager finds apps, persists additions and explains unavailable l
  await page.setViewportSize({width:390,height:664});
  await page.getByRole('button',{name:'Remote settings'}).click();
  await page.getByRole('button',{name:'App shortcuts',exact:true}).click();
- await expect(page.getByLabel('Samsung app ID')).toHaveCount(0);
+ await expect(page.getByLabel('TV app ID')).toHaveCount(0);
  await expect(page.locator('#shortcut-featured button')).toHaveCount(4);
  for(const theme of ['light','dark']){
    await page.emulateMedia({colorScheme:theme});

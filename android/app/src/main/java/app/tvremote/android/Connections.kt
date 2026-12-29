@@ -28,7 +28,7 @@ internal fun normalizeMac(value: String): String? {
     }
 }
 
-internal data class TvProfile(val address: String, val name: String, val mac: String = "")
+internal data class TvProfile(val address: String, val name: String, val mac: String = "", val brand: String = "samsung")
 internal data class Pairing(val certificate: String, val token: String)
 internal fun sharedVideo(text: String?): String? {
     val url = Regex("https://[^\\s<>\"]{1,4088}").find(text.orEmpty().take(12000))?.value ?: return null
@@ -44,11 +44,23 @@ internal class ConnectionStore(context: Context) {
     val profile: TvProfile? get() {
         val address = prefs.getString("address", "").orEmpty()
         return if (privateAddress(address)) TvProfile(address, prefs.getString("name", "Samsung TV").orEmpty(),
-            prefs.getString("mac", "").orEmpty()) else null
+            prefs.getString("mac", "").orEmpty(), if (prefs.getString("brand", "samsung") == "lg") "lg" else "samsung") else null
     }
     fun saveProfile(profile: TvProfile) {
         prefs.edit().putString("address", profile.address).putString("name", profile.name)
-            .putString("mac", profile.mac).apply()
+            .putString("mac", profile.mac).putString("brand", profile.brand).apply()
+    }
+    fun lgPairing(address: String): Pairing? {
+        val token = readSecret("lg-token:$address") ?: return null
+        return Pairing(prefs.getString("lg-certificate:$address", "").orEmpty(), token)
+    }
+    fun lgPort(address: String) = if (prefs.getInt("lg-port:$address", 3001) == 3000) 3000 else 3001
+    fun saveLgPairing(address: String, pairing: Pairing, port: Int) {
+        prefs.edit().putString("lg-certificate:$address", pairing.certificate)
+            .putString("lg-token:$address", encrypt(pairing.token)).putInt("lg-port:$address", port).apply()
+    }
+    fun forgetLgPairing(address: String) {
+        prefs.edit().remove("lg-certificate:$address").remove("lg-token:$address").remove("lg-port:$address").apply()
     }
     fun pairing(address: String): Pairing? {
         val certificate = prefs.getString("certificate:$address", null) ?: return null

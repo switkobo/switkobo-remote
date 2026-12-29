@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.sp
 import com.caverock.androidsvg.SVG
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -59,6 +62,7 @@ import kotlin.math.abs
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RemoteApp(model: TvRemoteModel, dark: Boolean, addTile: () -> Unit,
+    floatingRemote: Boolean, toggleFloatingRemote: (Boolean) -> Unit,
     chooseSubtitle: (ValueCallback<Array<android.net.Uri>>) -> Unit) {
     var screen by rememberSaveable { mutableStateOf("remote") }
     var sheet by rememberSaveable { mutableStateOf("") }
@@ -96,8 +100,9 @@ internal fun RemoteApp(model: TvRemoteModel, dark: Boolean, addTile: () -> Unit,
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
             when {
                 model.playbackPage -> PlaybackPage(model, dark, closePlayback, chooseSubtitle)
-                screen == "settings" -> Settings(model, { screen = "remote" }, { sheet = it }, addTile, { confirmForget = true })
-                else -> RemoteScreen(model, dark, key, pulse, { screen = "settings" }, { sheet = it })
+                screen == "settings" -> Settings(model, { screen = "remote" }, { sheet = it }, addTile,
+                    { confirmForget = true }, floatingRemote, toggleFloatingRemote)
+                else -> RemoteScreen(model, dark, key, pulse, { screen = "settings" }, { sheet = it }, volumeAvailable = sheet.isEmpty())
             }
         }
     }
@@ -130,7 +135,7 @@ internal fun RemoteApp(model: TvRemoteModel, dark: Boolean, addTile: () -> Unit,
 
 @Composable
 private fun RemoteScreen(model: TvRemoteModel, dark: Boolean, key: (String) -> Unit, pulse: () -> Unit,
-    settings: () -> Unit, open: (String) -> Unit) {
+    settings: () -> Unit, open: (String) -> Unit, volumeAvailable: Boolean) {
     val connected = model.state == "connected"
     val tv = model.profile
     if (tv == null) {
@@ -140,9 +145,9 @@ private fun RemoteScreen(model: TvRemoteModel, dark: Boolean, key: (String) -> U
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Image(androidx.compose.ui.res.painterResource(R.drawable.tv_remote_icon), null, Modifier.size(78.dp))
                 Spacer(Modifier.height(22.dp))
-                Text("Connect your Samsung TV", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text("Connect your TV", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                Text("Use the same Wi-Fi as your TV. Select Allow on the TV when it asks to pair.",
+                Text("For Samsung and LG webOS TVs. Use the same Wi-Fi and approve the connection on your TV.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Spacer(Modifier.height(20.dp))
                 Button(onClick = { open("connect") }, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("Connect a TV") }
@@ -239,10 +244,10 @@ private fun RemoteScreen(model: TvRemoteModel, dark: Boolean, key: (String) -> U
                             .remoteLift(dark, CircleShape).clip(CircleShape).remoteFace(dark)
                             .padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.SpaceBetween) {
-                            HoldButton("Volume up", "plus", connected) { key("VOLUP") }
+                            HoldButton("Volume up", "plus", connected && volumeAvailable, pulse) { model.volumeStep("VOLUP") }
                             Text("VOL", fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Normal,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            HoldButton("Volume down", "minus", connected) { key("VOLDOWN") }
+                            HoldButton("Volume down", "minus", connected && volumeAvailable, pulse) { model.volumeStep("VOLDOWN") }
                         }
                         Spacer(Modifier.height(controlGap))
                         RemoteButton("YouTube search", Modifier.fillMaxWidth().height(52.dp), dark,
@@ -284,7 +289,7 @@ internal fun ScreenHeader(title: String, icon: String, label: String, action: ()
 }
 
 @Composable
-private fun ButtonLabel(icon: String, label: String) {
+internal fun ButtonLabel(icon: String, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Art(icon, Modifier.size(21.dp))
         Text(label, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
@@ -318,7 +323,7 @@ private fun PlaybackEntry(onClick: () -> Unit) {
     }
 }
 
-private fun Modifier.remoteFace(dark: Boolean, recessed: Boolean = false,
+internal fun Modifier.remoteFace(dark: Boolean, recessed: Boolean = false,
     darkBase: Long = 0xff292929, lightBase: Long = 0xfffcfcfc) = drawWithCache {
     val highlight = if (dark) 0x18ffffff else 0xeeffffff
     val top = if (dark) Color(0x06ffffff) else Color(0x50ffffff)
@@ -342,7 +347,7 @@ private fun Modifier.remoteFace(dark: Boolean, recessed: Boolean = false,
     }
 }
 
-private fun Modifier.remoteLift(dark: Boolean, shape: Shape, pressed: Boolean = false, pad: Boolean = false): Modifier {
+internal fun Modifier.remoteLift(dark: Boolean, shape: Shape, pressed: Boolean = false, pad: Boolean = false): Modifier {
     val contact = Color.Black.copy(alpha = if (dark) if (pressed) .32f else .43f else .074f)
     val ambient = Color.Black.copy(alpha = if (dark) if (pressed) .24f else .36f else if (pressed) .08f else .13f)
     val radius = if (pressed) 3.dp else if (pad) 16.dp else 9.dp
@@ -367,23 +372,46 @@ internal fun RemoteButton(label: String, modifier: Modifier, dark: Boolean, enab
 }
 
 @Composable
-private fun HoldButton(label: String, icon: String, enabled: Boolean, command: () -> Unit) {
+internal fun HoldButton(label: String, icon: String, enabled: Boolean, feedback: () -> Unit, command: suspend () -> Boolean) {
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val current by rememberUpdatedState(command)
-    var repeated by remember { mutableStateOf(false) }
-    LaunchedEffect(pressed, enabled) {
-        if (pressed && enabled) {
-            repeated = false
-            delay(360)
-            repeated = true
-            while (true) { current(); delay(135) }
-        }
+    val currentFeedback by rememberUpdatedState(feedback)
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var held by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun stop() { job?.cancel(); job = null; held = false }
+    LaunchedEffect(enabled) { if (!enabled) stop() }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) stop() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); job?.cancel() }
     }
     Box(Modifier.size(48.dp).clip(CircleShape).alpha(if (enabled) 1f else .5f)
-        .background(if (pressed) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+        .background(if (held || pressed) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+        .pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                if (down.isConsumed) return@awaitEachGesture
+                down.consume(); stop(); held = true; currentFeedback()
+                job = scope.launch { repeatVolume(send = { current() }) }
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed || change.isConsumed || event.changes.any { it.id != down.id && it.pressed } ||
+                            change.position.x !in 0f..size.width.toFloat() || change.position.y !in 0f..size.height.toFloat()) {
+                            change.consume(); break
+                        }
+                        change.consume()
+                    }
+                } finally { stop() }
+            }
+        }
         .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button,
-            onClick = { if (!repeated) current(); repeated = false })
+            onClick = { currentFeedback(); scope.launch { current() } })
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { Art(icon) }
 }
 
@@ -392,7 +420,7 @@ private fun direction(offset: Offset): String =
     else if (offset.y < 0) "UP" else "DOWN"
 
 @Composable
-private fun NavigationPad(touch: Boolean, enabled: Boolean, dark: Boolean, padLimit: androidx.compose.ui.unit.Dp, command: (String) -> Unit,
+internal fun NavigationPad(touch: Boolean, enabled: Boolean, dark: Boolean, padLimit: androidx.compose.ui.unit.Dp, command: (String) -> Unit,
     repeatCommand: (String) -> Unit) {
     var offset by remember { mutableStateOf(Offset.Zero) }
     var held by remember { mutableStateOf<String?>(null) }

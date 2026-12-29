@@ -5,7 +5,7 @@ test.beforeEach(async({page,request})=>{await request.get('/__test/reset');await
 test('movie links retain failed input and opening a movie reveals the confirmed playback controls',async({page})=>{
  await page.locator('#play-on-tv').click();await expect(page.getByRole('heading',{name:'Find something to watch',exact:true})).toBeVisible();await page.locator('#catalog-paste').click();
  await page.getByLabel('Video link',{exact:true}).fill('https://192.168.0.1/video');await page.locator('#cast-start').click();await expect(page.locator('#sheet-notice')).toContainText('Use a public HTTPS video link');await expect(page.getByLabel('Video link',{exact:true})).toHaveValue('https://192.168.0.1/video');
- await page.getByLabel('Video link',{exact:true}).fill('https://www.movy.sx/movie/157336');await choose(page,'Video quality','720');const startRequest=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#cast-start').click();expect((await startRequest).postDataJSON().quality).toBe(720);await expect(page.locator('#cast-status')).toContainText('Opening video');await expect(page.getByRole('button',{name:'Cancel',exact:true})).toBeVisible();
+ await page.getByLabel('Video link',{exact:true}).fill('https://www.movy.sx/movie/157336');await expect(page.locator('#movie-quality')).toContainText('Auto');const startRequest=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#cast-start').click();expect((await startRequest).postDataJSON().quality).toBe('auto');await expect(page.locator('#cast-status')).toContainText('Opening video');await expect(page.getByRole('button',{name:'Cancel',exact:true})).toBeVisible();
  await expect(page.locator('#cast-title')).toHaveText('Interstellar');await expect(page.getByRole('button',{name:'Pause movie',exact:true})).toBeEnabled();await expect(page.locator('#cast-duration')).toHaveText('2:49:02');
  await page.getByRole('button',{name:'Close sheet'}).click();await expect(page.locator('#cast-entry-title')).toHaveText('Interstellar');await page.locator('#play-on-tv').click();await expect(page.locator('#cast-title')).toHaveText('Interstellar');
 });
@@ -55,6 +55,15 @@ test('now playing can change quality without starting another movie or losing pl
  await request.get('/__test/cast-one-quality');await expect(page.getByRole('combobox',{name:'Video quality',exact:true})).toBeDisabled();await expect(page.locator('#cast-quality-help')).toContainText('one video quality');await expect(page.locator('#cast-toggle')).toBeEnabled();
 });
 
+test('automatic refill explains the pause and keeps manual controls available',async({page,request})=>{
+ await startPlayer(page);await request.get('/__test/cast-refill');
+ await expect(page.locator('#cast-status')).toHaveText('Buffering video…');
+ await expect(page.locator('#cast-status')).toHaveClass(/cast-loading/);
+ await expect(page.getByRole('button',{name:'Resume movie',exact:true})).toBeEnabled();
+ await expect(page.locator('#cast-stop')).toBeEnabled();
+ await request.get('/__test/cast-ready');await expect(page.locator('#cast-status')).toHaveText('Playing');
+ await expect(page.locator('#cast-status')).not.toHaveClass(/cast-loading/);
+});
 test('a failed quality request restores the current resolution and remains usable',async({page})=>{
  await startPlayer(page);const quality=await page.locator('#cast-quality').inputValue();await page.route('**/api/cast/control',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Could not prepare that quality.'})}));await choose(page,'Video quality',quality==='720'?'480':'720');await expect(page.locator('#sheet-notice')).toContainText('Could not prepare');await expect(page.locator('#cast-quality')).toHaveValue(quality);await expect(page.getByRole('combobox',{name:'Video quality',exact:true})).toBeEnabled();await expect(page.locator('#cast-toggle')).toBeEnabled();
 });
@@ -77,4 +86,26 @@ test('player volume keys work independently and stay disabled when the TV remote
 
 test('a resumed series keeps episode identity in the player and across reloads',async({page,request})=>{
  await request.get('/__test/history');await page.locator('#play-on-tv').click();await page.locator('#movie-view-history').click();await page.locator('.watch-history [data-history-key="tv:1396:2:2"]').click();await page.locator('#library-resume').click();await expect(page.locator('#cast-toggle')).toBeEnabled();await expect(page.locator('#cast-title')).toHaveText('Breaking Bad');await expect(page.locator('#cast-player-meta')).toHaveText('2008 · Season 2 · Episode 2 · Grilled');await expect(page.locator('#cast-player-art')).toHaveAttribute('data-poster-key','movy-tv-1396');await page.reload();await page.locator('#play-on-tv').click();await expect(page.locator('#cast-title')).toHaveText('Breaking Bad');await expect(page.locator('#cast-player-meta')).toContainText('Season 2 · Episode 2');await expect(page.locator('#cast-elapsed')).toHaveText('10:00');
+});
+test('Auto is the default for video links and can be restored without restarting playback',async({page,request})=>{
+ await page.locator('#play-on-tv').click();await page.locator('#catalog-paste').click();
+ await expect(page.locator('#movie-quality')).toContainText('Auto');
+ await page.locator('#movie-link').fill('https://cinejoy.pk/movie/157336');
+ await page.locator('#cast-start').click();await expect(page.locator('#cast-toggle')).toBeEnabled();
+ await expect(page.locator('#cast-quality')).toHaveValue('auto');
+ await expect(page.locator('#cast-player-device')).toContainText('480p');
+ await choose(page,'Video quality','360');
+ await expect(page.locator('#cast-quality-help')).toContainText('Locked at 360p');
+ await choose(page,'Video quality','auto');
+ await expect(page.locator('#cast-quality-help')).toContainText('Auto adjusts');
+ await expect(page.locator('#cast-player-device')).toContainText('360p');
+ const starts=await(await request.get('/__test/starts')).json();
+ expect(starts).toHaveLength(1);expect(starts[0].quality).toBe('auto');
+});
+test('dynamic quality drops unavailable presets when the source changes',async({page,request})=>{
+ await startPlayer(page);
+ await request.get('/__test/cast-dynamic');
+ await expect.poll(()=>page.locator('#cast-quality option').evaluateAll(options=>options.map(o=>o.value))).toEqual(['auto','360','720','1080']);
+ await expect(page.locator('#cast-quality')).toHaveValue('auto');
+ await expect(page.locator('#cast-player-device')).toContainText('360p');
 });

@@ -46,9 +46,28 @@
   const popup=document.createElement('div');popup.className='picker-popup';popup.id=m.button.id+'-listbox';popup.setAttribute('role','listbox');popup.setAttribute('aria-label',labelFor(m.select));
   const host=m.button.closest('dialog[open]')||document.body;host.append(popup);opened={model:m,popup,host,active:0,rows:[],signature:''};
   m.button.setAttribute('aria-expanded','true');m.button.setAttribute('aria-controls',popup.id);renderOptions(m);
-  popup.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')e.preventDefault();});
+  // Keep focus on the trigger until the option is committed. A touch tap can
+  // otherwise focus the dialog and dismiss the list before click arrives.
+  popup.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch')e.preventDefault();});
+  let tap=null;
+  popup.addEventListener('touchstart',e=>{
+   const row=e.target.closest('[role="option"]'),t=e.touches[0];
+   tap=row&&e.touches.length===1?{row,x:t.clientX,y:t.clientY,id:t.identifier}:null;
+  },{passive:true});
+  const moved=t=>!t||t.identifier!==tap.id||Math.hypot(t.clientX-tap.x,t.clientY-tap.y)>10;
+  popup.addEventListener('touchmove',e=>{if(tap&&moved(e.touches[0]))tap=null;},{passive:true});
+  popup.addEventListener('touchcancel',()=>{tap=null;},{passive:true});
+  popup.addEventListener('touchend',e=>{
+   const t=e.changedTouches[0],row=tap?.row;
+   const select=row&&!e.touches.length&&!moved(t)&&opened?.popup===popup&&row.isConnected&&
+    row.contains(document.elementFromPoint(t.clientX,t.clientY));
+   tap=null;
+   if(!select||!e.cancelable)return;
+   e.preventDefault();
+   commit(Number(row.dataset.index));
+  },{passive:false});
   popup.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse'||!physicalMouseMoves.has(e))return;const row=e.target.closest('[role="option"]');if(row)setActive(Number(row.dataset.index),false);});
-  popup.addEventListener('click',e=>{const row=e.target.closest('[role="option"]');if(row)commit(Number(row.dataset.index));});
+  popup.addEventListener('click',e=>{const row=e.target.closest('[role="option"]');if(row&&opened?.popup===popup)commit(Number(row.dataset.index));});
   position();window.remoteMotion?.pickerIn(popup);
  }
  function renderOptions(m){

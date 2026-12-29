@@ -1,6 +1,11 @@
 'use strict';
 // Uses the existing authenticated connection and sheet; never stores source sessions in the PWA.
-let movieQuality=storage.get('remote-movie-quality')||'480';
+const supportsAutoQuality=()=>Boolean(snapshot?.cast?.qualityMode);
+const qualityValue=value=>value==='auto'?'auto':Number(value);
+const autoQualityOption='<option value="auto">Auto</option>';
+// The older helper and native WebView still require a numeric startup target.
+const startupQuality=()=>supportsAutoQuality()?'auto':480;
+const qualitySummary=id=>supportsAutoQuality()?'<div class="quality-summary" id="'+id+'"><span>Quality</span><strong>Auto</strong></div>':'';
 let castScreen='catalog',lastPlaybackOrigin='catalog';
 let movieDraft='',castSheetSignature='',castSubmitting=false,seekEditing=false,castReadySession=null,castPresentation=null,castPendingAction=null;
 window.rememberCastSelection=(selection,id)=>{const item=selection.presentation||selection.media||null;castPresentation={id,item,title:item?.title||(selection.title!=='the selected video'?selection.title:'')||''};};
@@ -52,14 +57,12 @@ window.renderCast=function(){
     castSheetSignature=signature;seekEditing=false;$('#sheet-notice').hidden=true;
     $('#sheet-title').textContent=player?(opening?'Play on TV':'Now playing'):'Use a video link';
     if(!player){
-      $('#sheet-body').innerHTML='<button id="catalog-return" class="catalog-back"><img src="/icons/arrow-left.svg" alt="">Back to movies</button><p class="cast-intro">Paste the page link for the video you want to watch.</p><form id="cast-form" novalidate><label for="movie-link">Video link</label><input id="movie-link" name="movie" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="4096" value="'+esc(movieDraft)+'"><label for="movie-quality">Video quality</label><select id="movie-quality"><option value="480">Up to 480p · Less buffering</option><option value="720">Up to 720p · HD</option><option value="1080">Up to 1080p · Full HD</option></select><p id="cast-form-message" class="help" role="status"></p><button id="cast-start" class="primary wide" type="submit"><img src="/icons/play.svg" alt="">Play on TV</button></form><p class="cast-footnote">Keep your PC awake while watching.</p>';
+      $('#sheet-body').innerHTML='<button id="catalog-return" class="catalog-back"><img src="/icons/arrow-left.svg" alt="">Back to movies</button><p class="cast-intro">Paste the page link for the video you want to watch.</p><form id="cast-form" novalidate><label for="movie-link">Video link</label><input id="movie-link" name="movie" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="4096" value="'+esc(movieDraft)+'">'+qualitySummary('movie-quality')+'<p id="cast-form-message" class="help" role="status"></p><button id="cast-start" class="primary wide" type="submit"><img src="/icons/play.svg" alt="">Play on TV</button></form><p class="cast-footnote">Keep your PC awake while watching.</p>';
       $('#catalog-return').onclick=()=>{castScreen='catalog';castSheetSignature='';window.renderCast();};
-      $('#movie-quality').value=['480','720','1080'].includes(movieQuality)?movieQuality:'480';
-      $('#movie-quality').onchange=event=>{movieQuality=event.target.value;storage.set('remote-movie-quality',movieQuality);};
       $('#movie-link').oninput=event=>{movieDraft=event.target.value;};
       $('#cast-form').onsubmit=async event=>{
         event.preventDefault();if(castSubmitting)return;castSubmitting=true;movieDraft=$('#movie-link').value;
-        try{await window.playVideoSelection({url:movieDraft,quality:Number(movieQuality),title:'the selected video',origin:'link'},$('#cast-start'));}finally{castSubmitting=false;window.renderCast();}
+        try{await window.playVideoSelection({url:movieDraft,quality:startupQuality(),title:'the selected video',origin:'link'},$('#cast-start'));}finally{castSubmitting=false;window.renderCast();}
       };
     }else{
       $('#sheet-body').innerHTML=`<div class="cast-playing">
@@ -82,7 +85,7 @@ window.renderCast=function(){
       $('#cast-forward').onclick=event=>castCommand({action:'seek',position:Math.min(snapshot.cast.duration-1,snapshot.cast.position+10)},event.currentTarget);
       $('#cast-subtitle-tools').onclick=()=>window.openSubtitleTools?.();
       $('#cast-subtitle').onchange=event=>castCommand({action:'subtitle',subtitle:event.target.value},event.target);
-      $('#cast-quality').onchange=event=>{const quality=Number(event.target.value);void castCommand({action:'quality',quality},event.target).then(ok=>{if(ok&&[480,720,1080].includes(quality)){movieQuality=String(quality);storage.set('remote-movie-quality',movieQuality);}});};
+      $('#cast-quality').onchange=event=>{const quality=qualityValue(event.target.value);void castCommand({action:'quality',quality},event.target);};
       for(const [id,key]of [['cast-mute','MUTE'],['cast-volume-down','VOLDOWN'],['cast-volume-up','VOLUP']])$('#'+id).onclick=event=>action('key',{key},event.currentTarget);
       $('#cast-browse').onclick=()=>window.browseMovies();
       $('#cast-stop').onclick=event=>castCommand({action:'stop'},event.currentTarget);
@@ -101,10 +104,11 @@ window.renderCast=function(){
   if(opening)renderCastOpening(cast);else renderPlayerIdentity(cast);
   if($('#cast-progress-warning')){$('#cast-progress-warning').textContent=snapshot.library?.warning||'';$('#cast-progress-warning').hidden=!snapshot.library?.warning;}
   const pending=castPendingAction?.id===cast.id?castPendingAction:null;
-  const pendingMessage=pending?({pause:'Pausing…',play:'Resuming…',seek:'Seeking to '+castTime(pending.position)+'…',subtitle:'Changing subtitles…',quality:'Preparing '+pending.quality+'p video…',stop:'Stopping playback…'})[pending.action]:'';
-  const statusMessage=!helperOnline?'PC not reachable':pendingMessage||cast.transitionError||(cast.busy&&cast.message?cast.message:cast.state==='playing'?'Playing':cast.state==='paused'?'Paused':cast.message||'Preparing movie…');
+  const pendingMessage=pending?({pause:'Pausing…',play:'Resuming…',seek:'Seeking to '+castTime(pending.position)+'…',subtitle:'Changing subtitles…',quality:pending.quality==='auto'?'Enabling Auto…':'Preparing '+pending.quality+'p video…',stop:'Stopping playback…'})[pending.action]:'';
+  const refilling=cast.state==='paused'&&Boolean(cast.message);
+  const statusMessage=!helperOnline?'PC not reachable':pendingMessage||cast.transitionError||((cast.busy||refilling)&&cast.message?cast.message:cast.state==='playing'?'Playing':cast.state==='paused'?'Paused':cast.message||'Preparing movie…');
   if($('#cast-status').textContent!==statusMessage)$('#cast-status').textContent=statusMessage;
-  $('#cast-status').classList.toggle('cast-loading',Boolean((!ready||pending||cast.busy)&&helperOnline&&!opening));
+  $('#cast-status').classList.toggle('cast-loading',Boolean((!ready||pending||cast.busy||refilling)&&helperOnline&&!opening));
   $('#cast-timeline').hidden=opening||!cast.title;
   $('#cast-stop').textContent=opening?'Cancel':'Stop playback';
   $('#cast-stop').disabled=!helperOnline||pending?.action==='stop'||$('#cast-stop').dataset.busy==='true';
@@ -114,10 +118,10 @@ window.renderCast=function(){
   $('#cast-toggle').setAttribute('aria-label',cast.state==='paused'?'Resume movie':'Pause movie');
   $('#cast-toggle img').src='/icons/'+(cast.state==='paused'?'play':'pause')+'.svg';
   for(const el of [seek,$('#cast-toggle'),$('#cast-rewind'),$('#cast-forward')])el.disabled=!helperOnline||!ready||cast.busy||Boolean(pending)||el.dataset.busy==='true'||el!==$('#cast-toggle')&&!(cast.duration>0);
-  const quality=$('#cast-quality'),qualities=cast.qualities?.length?cast.qualities:cast.quality?[cast.quality]:[],qualitySignature=JSON.stringify(qualities);
-  if(quality.dataset.qualities!==qualitySignature){quality.dataset.qualities=qualitySignature;quality.innerHTML=qualities.map(h=>'<option value="'+Number(h)+'">'+Number(h)+'p'+(h===720?' · HD':h===1080?' · Full HD':'')+'</option>').join('');}
-  quality.value=String(cast.quality||'');quality.disabled=!helperOnline||!ready||cast.busy||Boolean(pending)||qualities.length<2;
-  $('#cast-quality-help').textContent=!Array.isArray(cast.qualities)?'Restart the PC helper to change quality while watching.':qualities.length>1?'Changing quality briefly reloads the video at your current position.':'This stream offers one video quality.';
+  const quality=$('#cast-quality'),qualities=Array.isArray(cast.qualities)?cast.qualities:[],qualitySignature=JSON.stringify([supportsAutoQuality(),qualities]);
+  if(quality.dataset.qualities!==qualitySignature){quality.dataset.qualities=qualitySignature;quality.innerHTML=(supportsAutoQuality()?autoQualityOption:'')+qualities.map(h=>'<option value="'+Number(h)+'">'+Number(h)+'p'+(h===720?' · HD':h===1080?' · Full HD':'')+'</option>').join('');}
+  quality.value=cast.qualityMode==='auto'?'auto':String(cast.quality||'');quality.disabled=!helperOnline||!ready||cast.busy||Boolean(pending)||qualities.length===0||qualities.length===1&&(!supportsAutoQuality()||qualities[0]===cast.quality);
+  $('#cast-quality-help').textContent=!Array.isArray(cast.qualities)?'Restart the PC helper to change quality while watching.':qualities.length>1?(cast.qualityMode==='auto'?'Auto adjusts quality as your connection changes. Switching can briefly pause playback.':cast.qualityMode==='manual'?'Locked at '+cast.quality+'p for this video. Choose Auto to adjust with your connection.':'Changing quality briefly reloads the video at your current position.'):qualities.length?'This stream offers one video quality.':'This stream does not report its resolution.';
   const subtitles=$('#cast-subtitle'),tracks=cast.subtitles||[],trackSignature=JSON.stringify(tracks);
   if(subtitles.dataset.tracks!==trackSignature){subtitles.dataset.tracks=trackSignature;subtitles.innerHTML='<option value="off">Off</option>'+tracks.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.label)+'</option>').join('');}
   subtitles.value=pending?.action==='subtitle'?pending.subtitle:cast.subtitle||'off';subtitles.disabled=!helperOnline||!ready||cast.busy||Boolean(pending)||!tracks.length;

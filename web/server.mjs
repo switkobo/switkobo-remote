@@ -17,7 +17,7 @@ import {WatchLibrary} from './watch-library.mjs';
 import {SubtitleStore,SubtitleService} from './subtitles.mjs';
 import {UpdatePush} from './push.mjs';
 import {PlaybackJournal} from './playback-journal.mjs';
-import { SamsungTV } from './tv.mjs';
+import {TVRemote} from './tv-router.mjs';
 import {YoutubeRemote,youtubeSettings} from './youtube.mjs';
 import { RemoteError, profile, shortcut } from './protocol.mjs';
 
@@ -64,7 +64,7 @@ async function body(request,limit=16384) {
   catch { throw new RemoteError('The request must contain a JSON object.'); }
 }
 const contentTypes = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.json':'application/json','.webmanifest':'application/manifest+json'};
-export function createHelper({store,tv = new SamsungTV(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,library=null,subtitles=null,push=null,youtube=new YoutubeRemote(store),tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true} = {}) {
+export function createHelper({store,tv = new TVRemote(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,library=null,subtitles=null,push=null,youtube=new YoutubeRemote(store),tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true} = {}) {
   const hosts = new Set(['localhost','127.0.0.1',...addresses].map(host => host+':'+port));
   const rates = new Map();
   let discoveryJob=null,discoveryAt=0;
@@ -162,6 +162,9 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
           case '/api/catalog/search':
             if(!catalog)throw new RemoteError('Restart the PC helper to enable movie search.',503);
             return send(res,200,await catalog.search(input.query,{source:input.source,type:input.type}));
+          case '/api/catalog/qualities':
+            if(!cast?.availableQualities)throw new RemoteError('Restart the PC helper to check video quality.',503);
+            return send(res,200,await cast.availableQualities(input));
           case '/api/catalog/details':
             if(!catalog)throw new RemoteError('Movie details are unavailable.',503);
             return send(res,200,await catalog.details(input.id,{source:input.source,type:input.type}));
@@ -177,7 +180,7 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
             if(tv.snapshot().state!=='connected')throw new RemoteError('Connect to your TV before playing a movie.');
             {
               let start=input;
-              if(input.libraryKey!==undefined){if(!library)throw new RemoteError('Viewing history is unavailable.',503);const entry=library.get(input.libraryKey);start={url:entry.media.page,quality:entry.quality,media:entry.media,restart:input.restart===true};}
+              if(input.libraryKey!==undefined){if(!library)throw new RemoteError('Viewing history is unavailable.',503);const entry=library.get(input.libraryKey);start={url:entry.media.page,quality:input.quality??'auto',resumeLead:input.resumeLead,media:entry.media,restart:input.restart===true};}
               if(start.media&&catalog){const cached=catalog.items?.get((start.media.source||'cinejoy')+'-'+start.media.type+'-'+start.media.id);if(cached)start={...start,media:{...start.media,title:cached.title,year:cached.year,synopsis:cached.synopsis,genres:cached.genres,rating:cached.rating,posterURL:cached.posterURL}};}
               cast.start(start,{actor:playbackActor});break;
             }
@@ -193,8 +196,11 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
           }
           case '/api/profile': {
             const next=profile(input);
-            const changed=store.data.profile?.address!==next.address;
-            if(changed){youtube.cancel();await cast?.close();}
+            const changed=store.data.profile?.address!==next.address||(store.data.profile?.brand||'samsung')!==(next.brand||'samsung');
+            if(changed){
+              if(store.data.profile?.address===next.address)youtube.forget();else youtube.cancel();
+              await cast?.close();
+            }
             store.update({profile:next,...(changed?{pairing:null,shortcuts:[]}:{})});
             tv.disconnect();
             if(input.connect === true) tv.connect();

@@ -9,7 +9,7 @@ test('keyboard arrows, type-to-find, Escape and Enter keep selection and modal d
  await page.getByRole('combobox',{name:'Show',exact:true}).focus();await page.keyboard.press('m');await page.keyboard.press('Enter');await expect(page.locator('#catalog-type')).toHaveValue('movie');await page.keyboard.press('Escape');await expect(page.locator('#sheet')).not.toBeVisible();
 });
 test('a choice list stays inside a narrow viewport and does not block other controls after dismissal',async({page})=>{
- await page.setViewportSize({width:320,height:640});await page.getByRole('combobox',{name:'Show',exact:true}).click();const list=page.getByRole('listbox');const box=await list.boundingBox();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.y).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(320);expect(box.y+box.height).toBeLessThanOrEqual(640);await page.locator('#sheet-title').click();await expect(list).toHaveCount(0);await page.locator('#catalog-paste').click();await expect(page.locator('#movie-link')).toBeVisible();await choose(page,'Video quality','720');await expect(page.locator('#movie-quality')).toHaveValue('720');
+ await page.setViewportSize({width:320,height:640});await page.getByRole('combobox',{name:'Show',exact:true}).click();const list=page.getByRole('listbox');const box=await list.boundingBox();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.y).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(320);expect(box.y+box.height).toBeLessThanOrEqual(640);await page.locator('#sheet-title').click();await expect(list).toHaveCount(0);await page.locator('#catalog-paste').click();await expect(page.locator('#movie-link')).toBeVisible();await expect(page.locator('#movie-quality')).toContainText('Auto');
 });
 test('custom clear resets the query without a TV command and retains the normal text keyboard control',async({page,request})=>{
  const input=page.getByLabel('Title',{exact:true});await input.fill('Interstellar');await page.locator('#movie-search-clear').click();await expect(page.getByLabel('Title',{exact:true})).toHaveValue('');await expect(page.getByLabel('Title',{exact:true})).toBeFocused();await expect(page.locator('#movie-search-clear')).toBeHidden();expect(await(await request.get('/__test/commands')).json()).toEqual([]);
@@ -22,4 +22,25 @@ test('search focus has no outer ring for touch or keyboard input',async({page})=
 test('long lists scroll to the keyboard choice, skip disabled options, and update real form data once',async({page})=>{
  await page.evaluate(()=>{const form=document.createElement('form');form.id='picker-test-form';const label=document.createElement('label');label.htmlFor='long-choice';label.textContent='Long choice';const select=document.createElement('select');select.id='long-choice';select.name='episode';for(let i=1;i<=200;i++){const o=document.createElement('option');o.value=String(i);o.textContent='Episode '+i;o.disabled=i===200;select.append(o);}select.onchange=()=>document.body.dataset.pickerChanges=String(Number(document.body.dataset.pickerChanges||0)+1);form.append(label,select);document.querySelector('#sheet-body').append(form);});
  const picker=page.getByRole('combobox',{name:'Long choice',exact:true});await picker.focus();await page.keyboard.press('End');await expect(page.getByRole('listbox')).toBeVisible();expect(await page.getByRole('listbox').evaluate(e=>e.scrollTop)).toBeGreaterThan(0);await page.keyboard.press('Enter');await expect(page.locator('#long-choice')).toHaveValue('199');expect(await page.evaluate(()=>new FormData(document.querySelector('#picker-test-form')).get('episode'))).toBe('199');expect(await page.locator('body').getAttribute('data-picker-changes')).toBe('1');
+});
+test('touch switches search and playback servers after typing and refreshing',async({page,isMobile})=>{
+ test.skip(!isMobile,'touch only');
+ const input=page.locator('#movie-search');
+ await input.tap();
+ await input.fill('Interstellar');
+ for(const [label,source] of [['Server 2','movy'],['Server 3','aether']]){
+  await page.locator('#catalog-source-picker').tap();
+  await page.evaluate(()=>window.renderCast());
+  const response=page.waitForResponse(r=>r.url().endsWith('/api/catalog/search')&&r.request().postDataJSON().source===source);
+  await page.getByRole('option',{name:label,exact:true}).tap();
+  await expect(page.locator('#catalog-source-picker')).toHaveText(label);
+  await response;
+  await expect(input).toHaveValue('Interstellar');
+  await expect(page.locator('#movie-search-status')).toContainText(label);
+ }
+ await page.locator('#movie-result-157336').tap();
+ await page.locator('#movie-provider-picker').tap();
+ await page.getByRole('option',{name:'Server 1',exact:true}).tap();
+ await page.evaluate(()=>window.renderCast());
+ await expect(page.locator('#movie-provider')).toHaveValue('cinejoy');
 });

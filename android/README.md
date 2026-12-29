@@ -1,13 +1,38 @@
 # TV Remote for Android
 
 Install the APK on Android 8.0 or newer. Open **Connect a TV**, select your
-Samsung TV on the same Wi-Fi, and select **Allow** on the TV. If discovery
-doesn't find it, enter the TV's IP address. The TV may ask to approve the
+Samsung or LG webOS TV on the same Wi-Fi, and approve the connection on the TV.
+If discovery doesn't find it, enter the TV's IP address and select its brand.
+The TV may ask to approve the
 Android remote even if it has already approved the PC helper.
 
 The remote buttons, gesture pad, app shortcuts, and TV keyboard connect
 directly to the television. Wake depends on the TV remaining reachable in
-standby and may require **Power On with Mobile** in its settings.
+standby. Samsung may require **Power On with Mobile**; LG may require
+**Mobile TV On → Turn on via Wi-Fi** and its Wi-Fi MAC address entered in
+the TV connection form. Menu locations and wake support vary by model.
+
+### LG webOS support
+
+Version 0.3.0 adds an LG webOS adapter alongside Samsung. The LG 32LM63 / LM6300
+webOS family is a target for the first hardware check. Pairing, reconnecting,
+navigation, selection, volume, mute, channels, power off, app discovery,
+launching apps, and typing use LG's own local SSAP protocol. If the TV has an
+**LG Connect Apps** setting, enable it, then select **Yes** or **Allow** when
+TV Remote asks to connect. Saved LG pairing keys use Android Keystore storage.
+
+LG Play on TV discovers the television's advertised DLNA video receiver rather
+than using Samsung's fixed address. Existing search, history, quality controls,
+and subtitle tools remain on the phone. Actual playback depends on the TV
+advertising a receiver and accepting the relayed stream; this has not yet been
+verified on physical LG hardware. The supplied APK has automated protocol and
+regression coverage, not a claim that every LG model is compatible.
+
+This adapter targets consumer LG webOS TVs, generally the 2014-and-newer smart
+TV platform. Older NetCast TVs, non-smart models, and restricted commercial TVs
+are not supported. Firmware, app IDs, typing support, and pairing permissions
+vary, including on newer webOS releases. No LG account or developer mode is
+required for the prompt-based local connection.
 
 ### YouTube typing and voice search
 
@@ -43,13 +68,34 @@ have not been verified and are not advertised as supported integrations.
 
 ### Updating the app
 
-Version 0.2.9 is named **TV Remote**. It retains the package identity and
-signing key used for versions 0.2.6–0.2.8, previously labeled TV Remote Voice
+Version 0.3.4 is named **TV Remote**. It retains the package identity and
+signing key used for versions 0.2.6–0.3.3, initially labeled TV Remote Voice
 Test, so installing the update preserves that app's settings and saved
 YouTube links. The internal `voicePreview` build option selects that existing
 package for update compatibility; it does not change the visible app name.
 The original TV Remote package has a different, unavailable signing key.
 Do not uninstall your working app to install this update.
+
+Volume holds wait for each LG request to finish before repeating. They stop
+when the finger lifts, moves outside the button, the connection changes, or
+the app leaves the foreground. The Now Playing controls also wait for the
+actual LG acknowledgement rather than queuing commands in the background.
+LG OK and trackpad taps send the focused ENTER key rather than a mouse click.
+
+Version 0.3.3 fixes a video-page startup failure that left **Opening video**
+waiting without a playlist. The source browser preserves the service-worker
+event API that providers expect; worker network, file, and content access
+remain blocked by Android's native controller. The old sandbox's deletion of
+that API was reproduced against Cinejoy; the corrected sandbox resolved a
+playlist in the browser comparison. On-phone playback still needs checking.
+
+Version 0.3.4 retries a timed-out video-page GET once over HTTP/1.1, keeping
+the same public-address validation and TLS checks. It reports connecting,
+retrying, and stream discovery separately, and stops waiting as soon as the
+page request has definitively failed. The retry does not cover media chunks,
+provider POSTs, blocked destinations, or HTTP error responses. Provider pages
+responded from the development PC; the reported phone timeout has not been
+reproduced on an attached Android device.
 
 Open **Play on TV** to search for movies and series or use a compatible HTTPS
 video link. Android finds and relays the stream directly to the paired

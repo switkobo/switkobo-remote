@@ -11,12 +11,12 @@ export function certificateHash(raw) { return createHash('sha256').update(raw).d
 
 // The TLS connection is handed to HTTP only after its leaf certificate is checked.
 // TOFU is restricted to one private literal address; persist only after TV approval.
-export function tvAgent(address, expected, observed, connectTLS = tls.connect) {
+export function tvAgent(address, expected, observed, connectTLS = tls.connect, port = 8002) {
   localAddress(address);
   const agent = new https.Agent({keepAlive:false});
   agent.createConnection = (_options, callback) => {
     let finished = false;
-    const socket = connectTLS({host:address, port:8002, rejectUnauthorized:false});
+    const socket = connectTLS({host:address, port, rejectUnauthorized:false});
     const finish = (error) => {
       if (finished) return;
       finished = true; socket.setTimeout(0);
