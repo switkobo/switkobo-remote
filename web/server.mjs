@@ -202,6 +202,9 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
               if(media)catalog.remember(media);
             }
             return send(res,200,await catalog.poster(input.id,input.size||'small',{source:input.source,type:input.type}));
+          case '/api/cast/preview':
+            if(input.cancel===true||tv.snapshot().state==='connected')cast?.preparePreview?.(input.cancel===true?null:input);
+            return send(res,200,{ok:true});
           case '/api/cast/start':
             if(!cast)throw new RemoteError('Restart the PC helper to enable playback.',503);
             if(tv.snapshot().state!=='connected')throw new RemoteError('Connect to your TV before playing a movie.');

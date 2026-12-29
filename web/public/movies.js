@@ -46,7 +46,7 @@ const catalogKey=item=>(item.source||'cinejoy')+'-'+(item.type||'movie')+'-'+ite
 const resultID=item=>'movie-result-'+(item.type==='tv'?'tv-':'')+item.id;
 function catalogChanged(){catalogUI.revision++;window.renderCast();}
 function cancelCatalogResolve(){catalogUI.resolveSequence++;catalogUI.resolveBusy=false;}
-function catalogBack(){cancelCatalogResolve();catalogUI.detailSequence++;catalogUI.episodeSequence++;catalogUI.mode='search';catalogUI.detailError='';catalogChanged();$('#sheet-body').scrollTop=catalogUI.scroll;$('#'+resultID(catalogUI.selected))?.focus({preventScroll:true});}
+function catalogBack(){schedulePreview(null);cancelCatalogResolve();catalogUI.detailSequence++;catalogUI.episodeSequence++;catalogUI.mode='search';catalogUI.detailError='';catalogChanged();$('#sheet-body').scrollTop=catalogUI.scroll;$('#'+resultID(catalogUI.selected))?.focus({preventScroll:true});}
 function usableMovieRating(item){const r=item?.rating;return r?.source==='tmdb'&&typeof r.value==='number'&&Number.isFinite(r.value)&&r.value>0&&r.value<=10&&Number.isSafeInteger(r.votes)&&r.votes>0&&r.votes<=1000000000?r:null;}
 function movieRatingLabel(item){const r=usableMovieRating(item);return r?'TMDB '+(item.type==='tv'?'series':'movie')+' rating '+r.value.toFixed(1)+' out of 10, based on '+new Intl.NumberFormat().format(r.votes)+' '+(r.votes===1?'vote':'votes'):'';}
 function movieRatingHTML(item,detail=false){
@@ -133,6 +133,8 @@ window.renderCatalog=function(){
    const help=$('#movie-episode-help');help.textContent=catalogUI.episodeError||(catalogUI.detailBusy?'Loading seasons…':catalogUI.episodesBusy?'Loading episodes…':!catalogUI.detailBusy&&!item.seasons?.length?'No seasons were supplied. Try another source.':'');help.hidden=!help.textContent;$('#movie-episodes-retry').hidden=!catalogUI.episodeError;
   }
   $('#movie-provider').disabled=catalogUI.startBusy||catalogUI.resolveBusy;renderPreviewQuality();$('#movie-play').disabled=catalogUI.startBusy||catalogUI.resolveBusy||!tvEnabled()||(tv&&(catalogUI.detailBusy||catalogUI.episodesBusy||!catalogUI.episodes.some(e=>e.number===catalogUI.episode)));
+  if(!catalogUI.startBusy)schedulePreview(movieProvider==='auto'&&!$('#movie-play').disabled&&!activeCast()
+    ?{type:item.type,id:item.id,...(tv?{season:catalogUI.season,episode:catalogUI.episode}:{})}:null);
   const playLabel=catalogUI.resolveBusy?'Finding on Aether…':window.movieResumeLabel?.(item,catalogUI.season,catalogUI.episode)||(tv?'Play episode on TV':'Play on TV');if(!catalogUI.startBusy&&$('#movie-play').textContent!==playLabel)$('#movie-play').innerHTML='<img src="/icons/cinema-play.svg" alt="">'+playLabel;
   $('#movie-play-help').textContent=!helperOnline?'Check that the remote server is running.':!tvEnabled()?'Connect to your TV from the remote header before playing.':'Play on '+(snapshot?.profile?.name||'Your TV');
  }else if($('#movie-replace'))$('#movie-replace').disabled=catalogUI.startBusy||!tvEnabled();
@@ -143,6 +145,25 @@ async function searchMovies(){
  const sequence=++catalogUI.searchSequence,source=searchSource,type=searchType;document.activeElement?.blur();catalogUI.query=query;catalogUI.busy=true;catalogUI.error='';catalogUI.results=[];catalogUI.searched=true;catalogChanged();
  try{const data=await request('catalog/search',{query,source,type});if(sequence!==catalogUI.searchSequence)return;catalogUI.results=data.results.map(i=>({...i,source:i.source||source,type:i.type||'movie'}));}catch(e){if(sequence===catalogUI.searchSequence)catalogUI.error=e.message;}finally{if(sequence===catalogUI.searchSequence){catalogUI.busy=false;catalogChanged();}}
 }
+let previewTimer,preparedMediaKey='',sentPreview=false;
+function schedulePreview(media){
+ const key=media?JSON.stringify(media):'';
+ if(key===preparedMediaKey)return;
+ preparedMediaKey=key;
+ clearTimeout(previewTimer);
+ if(!key){
+  if(sentPreview)void request('cast/preview',{cancel:true}).catch(()=>{});
+  sentPreview=false;
+  return;
+ }
+ previewTimer=setTimeout(()=>{
+  if(!sheet.open||document.hidden||catalogUI.startBusy||activeCast()||castScreen!=='catalog'||catalogUI.mode!=='detail')return;
+  sentPreview=true;
+  void request('cast/preview',media).catch(()=>{});
+ },600);
+}
+sheet.addEventListener('close',()=>schedulePreview(null));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)schedulePreview(null);});
 async function previewMovie(key){
  const item=catalogUI.results.find(i=>catalogKey(i)===key);if(!item)return;cancelCatalogResolve();catalogUI.scroll=$('#sheet-body').scrollTop;catalogUI.selected={...item};catalogUI.mode='detail';catalogUI.detailBusy=item.type==='tv';catalogUI.detailError='';catalogUI.episodes=[];catalogUI.episode=null;catalogUI.season=null;catalogUI.episodeError='';catalogUI.episodesBusy=false;catalogUI.episodeSequence++;movieProvider=nativePlayback?item.source:'auto';const sequence=++catalogUI.detailSequence;catalogChanged();$('#sheet-title').focus({preventScroll:true});
  if(item.type!=='tv')return;

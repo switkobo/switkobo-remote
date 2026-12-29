@@ -59,8 +59,55 @@ const automaticProviders=new Set(['shuttletv','movy','cinejoy']);
 
 // One guarded Chromium process per cast, with separate cookies and pages.
 // No candidate can control the receiver until CastManager adopts it.
+// A preview owns one browser until Play hands it to the normal three-way race.
+// The key includes season and episode. Quality, resume position and subtitles
+// are supplied only at handoff, never guessed from a stale preview.
+export class PlayerPreview{
+ constructor(owner,media){
+  this.key=media.key;
+  this.source=owner.sourceFactory();
+  this.controller=new AbortController();
+  this.gate=new Promise(resolve=>{this.release=resolve;});
+  this.timer=setTimeout(()=>{this.close();if(owner.preview===this)owner.preview=null;},30000);
+  this.timer.unref?.();
+  this.launch=(async()=>{
+   const warm=owner.catalog?.takePlaybackBrowser?.();
+   if(warm){this.egress=warm.egress;return warm.browser;}
+   this.egress=await browserEgress();
+   if(this.closed){this.egress.close();throw Error('Preview cancelled');}
+   return playbackBrowser(this.egress.proxy);
+  })();
+  this.launch.catch(()=>this.close());
+  this.job=this.source.open(routes(media).shuttletv(),{
+   signal:this.controller.signal,sharedBrowser:()=>this.launch,preview:this
+  });
+  this.job.catch(()=>this.close());
+ }
+ claim(){
+  clearTimeout(this.timer);
+  this.claimed=true;
+  return this;
+ }
+ play(options){
+  options.signal.addEventListener('abort',()=>this.controller.abort(),{once:true});
+  this.playing=true;
+  this.release(options);
+  return this.job;
+ }
+ close(){
+  if(this.closed||this.claimed)return;
+  this.closed=true;
+  clearTimeout(this.timer);
+  this.controller.abort();
+  this.release(null);
+  void this.source.close();
+  this.egress?.close();
+  void this.launch.then(browser=>browser.close()).catch(()=>{});
+ }
+}
 export class ProviderRace {
-  constructor(owner,media,quality){
+  constructor(owner,media,quality,preview){
+    this.preview=preview;
     this.owner=owner;
     this.media=media;
     this.quality=quality;
@@ -72,6 +119,7 @@ export class ProviderRace {
     owner.abort.signal.addEventListener('abort',()=>this.close(),{once:true});
   }
   browser(){
+    if(this.preview)return this.preview.launch;
     return this.launch??=(async()=>{
       const warm=!this.closed&&this.owner.catalog?.takePlaybackBrowser?.();
       if(warm){this.egress=warm.egress;return warm.browser;}
@@ -99,6 +147,23 @@ export class ProviderRace {
       enter();
     });
   }
+  async givePreviewHeadStart(signal){
+    if(!this.preview)return;
+    // Let the prepared player use the connection before loading two more
+    // sites. A failed or stalled preview must not block the other contenders.
+    if(!this.headStart){
+      this.headStart=new Promise(resolve=>{
+        const timer=setTimeout(()=>{
+          // Give a healthy stream priority, never a stalled player.
+          if(this.results.shuttletv?.state==='buffering')setTimeout(resolve,1700);
+          else resolve();
+        },1500);
+        this.preview.job.then(()=>{clearTimeout(timer);resolve();},()=>{clearTimeout(timer);resolve();});
+      });
+    }
+    await this.headStart;
+    signal.throwIfAborted();
+  }
   async attempt(c){
     const {source,controller,trace,name}=c,signal=controller.signal;
     const owner=this.owner,stats=this.results[name]={state:'opening'};
@@ -112,11 +177,13 @@ export class ProviderRace {
       if(stats.state==='opening'&&!signal.aborted)arm(Math.max(1000,Math.max(discoveryBudget,62000)-(Date.now()-this.started)));
     };
     const open=async()=>{
+      if(this.preview&&!c.preview)await this.givePreviewHeadStart(signal);
       const url=await c.route(signal);
       signal.throwIfAborted();
       c.media=watchMedia(this.media,url);
       if(c.media?.key!==this.media.key||c.media.provider!==name)throw Error('Wrong title');
-      await source.open(url,{
+      const startSource=options=>c.preview?c.preview.play(options):source.open(url,options);
+      await startSource({
         quality:this.quality,position:owner.resume?.position||0,signal,
         allowFallback:this.quality===720,
         onFallback:height=>{
@@ -163,7 +230,8 @@ export class ProviderRace {
       .filter(([name])=>automaticProviders.has(name))
       .sort(([a],[b])=>Number(b===previous)-Number(a===previous)||(owner.speeds.get(a)??30000)-(owner.speeds.get(b)??30000));
     for(const [name,route] of ordered){
-      const c={name,route,previous:name===previous,controller:new AbortController(),trace:new PlaybackTrace(),source:owner.sourceFactory()};
+      const preview=name==='shuttletv'?this.preview:null;
+      const c={name,route,preview,previous:name===previous,controller:new AbortController(),trace:new PlaybackTrace(),source:preview?.source||owner.sourceFactory()};
       this.pending.add(c);
       c.job=this.attempt(c);
     }
@@ -217,6 +285,7 @@ export class ProviderRace {
     this.closed=true;
     for(const c of this.pending)this.drop(c);
     this.egress?.close();
+    if(this.preview){this.preview.claimed=false;this.preview.close();}
     void this.launch?.then(browser=>browser.close()).catch(()=>{});
   }
 }

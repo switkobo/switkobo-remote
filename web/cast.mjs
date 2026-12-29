@@ -1,5 +1,5 @@
 import {QualityPolicy} from './quality-policy.mjs';
-import {ProviderRace,routes} from './provider-race.mjs';
+import {PlayerPreview,ProviderRace,routes} from './provider-race.mjs';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -105,6 +105,7 @@ export class CastManager{
   addSubtitle(id,input){this.requireSession(id);if(!this.subtitleStore)throw new RemoteError('Subtitle storage is unavailable.',503);const track=this.subtitleStore.add(this.subtitleKey(),input);const saved=this.subtitleStore.get(this.subtitleKey()).tracks;this.source.subtitles=[...this.source.subtitles.filter(t=>!t.id.startsWith('ext-')),...saved];this.syncSubtitles();this.data.subtitleStatus='ready';return {id:track.id,label:track.label};}
   active(){return ['loading','buffering','playing','paused'].includes(this.data.state);}
   async availableQualities(input){
+    this.preparePreview(null);
     const url=movieURL(input.url),media=watchMedia(input.media,url);
     if(!media)throw new RemoteError('Choose a catalog title to check video quality.');
     if(this.probe)throw new RemoteError('A quality check is already running. Try again shortly.',409);
@@ -118,6 +119,18 @@ export class CastManager{
     }finally{
       clearTimeout(timer);abort.abort();this.probe=null;await source.close().catch(()=>{});
     }
+  }
+  preparePreview(input){
+    if(!input){this.preview?.close();this.preview=null;return;}
+    if(this.probe||this.active()||this.finishing)return;
+    const {id,type,season,episode}=input;
+    if(!['movie','tv'].includes(type)||!['string','number'].includes(typeof id)||!/^\d{1,10}$/.test(String(id))||
+       (type==='tv'&&(!Number.isInteger(season)||!Number.isInteger(episode))))throw new RemoteError('Invalid title preview.');
+    const media=watchMedia({id,type},routes({id,type,season,episode}).shuttletv());
+    if(!media)throw new RemoteError('Invalid title preview.');
+    if(this.preview?.key===media.key&&!this.preview.closed)return;
+    this.preview?.close();
+    this.preview=new PlayerPreview(this,media);
   }
   start(input,{actor='client',localSource=null}={}){
     const url=localSource?null:movieURL(input.url),auto=!localSource&&(input.quality==null||input.quality==='auto'),quality=auto?(input.media?.title?720:480):input.quality??480;
@@ -140,10 +153,13 @@ export class CastManager{
       this.resume={...this.resume,position:Math.max(0,this.resume.position-Math.min(15,lead))};
     }
     const id=randomBytes(12).toString('hex'),generation=++this.generation;
+    const preview=media?.title&&input.manual!==true&&this.preview&&!this.preview.closed&&this.preview.key===media.key?this.preview.claim():null;
+    if(!preview)this.preview?.close();
+    this.preview=null;
     this.recoveries=0;this.slowPolls=0;this.nextAdapt=0;this.pauseAfterLoad=false;
     this.hold=null;this.nextHold=0;this.nextFallback=0;
     this.stableFrom=null;this.nextUpgrade=0;this.fallbackPage=null;
-    this.trace=new PlaybackTrace();this.transition=null;this.rendition=null;this.abort=new AbortController();this.race=media?.title&&input.manual!==true?new ProviderRace(this,media,quality):null;this.source=this.race?null:localSource||this.sourceFactory();this.player=this.playerFactory(address);this.address=address;this.local=local;
+    this.trace=new PlaybackTrace();this.transition=null;this.rendition=null;this.abort=new AbortController();this.race=media?.title&&input.manual!==true?new ProviderRace(this,media,quality,preview):null;this.source=this.race?null:localSource||this.sourceFactory();this.player=this.playerFactory(address);this.address=address;this.local=local;
     this.data={...idle(),id,qualityMode:auto?'auto':'manual',deviceVideo:Boolean(localSource),state:'loading',message:'Opening video…',subtitleStatus:'loading',busy:true};
     this.recoveryStart=Boolean(media&&input.manual===true&&input.recover===true&&quality===720);
     this.policy=new QualityPolicy();this.adjusting=false;this.requestedQuality=quality;this.controlRequests=[];this.completedMediaBytes=0;this.lastDiagnosticWrite=0;this.auditControl('start',actor);
@@ -308,7 +324,9 @@ export class CastManager{
     // Keep the active token, encoder and TCP connection alive during all preparation.
     try{
       // Start with a continuous runway for the receiver. Keep short seeks responsive.
-      if((kind==='start'||kind==='adaptive'||kind==='server')&&source.prime)await source.prime(index);
+      if(kind==='start'&&source.earlyIndex===index&&source.fastStartReady(index,0)){
+        source.earlyIndex=null;
+      }else if((kind==='start'||kind==='adaptive'||kind==='server')&&source.prime)await source.prime(index);
       else await source.buffer(index,2);
       phase('bufferMs');
       if(generation!==this.generation)return;
@@ -756,7 +774,7 @@ export class CastManager{
     if(!this.race)await this.source?.close();
   }
   async fail(error,generation=this.generation){if(generation!==this.generation)return;this.trace?.event({event:error.tvCode?'receiver-error':'playback-error',code:Number(error.tvCode)||undefined});await this.finish('error',error instanceof RemoteError?error.message:'Playback could not start. Try again.');}
-  async close(){this.probe?.abort();await this.finish('stopped','Playback stopped.');}
+  async close(){this.preparePreview(null);this.probe?.abort();await this.finish('stopped','Playback stopped.');}
   async handle(req,res,url){
     const ip=req.socket.remoteAddress?.replace(/^::ffff:/,'');
     if(!this.token||ip!==this.address||this.store.data.profile?.address!==this.address||url.pathname!=='/media/'+this.token+'/video.ts'||!['GET','HEAD'].includes(req.method)){if(this.token&&ip===this.address&&this.store.data.profile?.address===this.address&&url.pathname.startsWith('/media/'))this.trace?.event({event:'media-stale-request'});res.writeHead(404).end();return;}

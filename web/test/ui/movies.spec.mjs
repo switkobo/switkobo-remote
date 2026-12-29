@@ -104,3 +104,14 @@ test('title previews default to Auto and send it to the helper',async({page})=>{
  await page.locator('#movie-play').click();
  expect((await started).postDataJSON().quality).toBe('auto');
 });
+test('preview prepares one server, cancels on manual selection and never plays on the TV',async({page,request})=>{
+ const calls=[];
+ page.on('request',r=>{if(r.url().endsWith('/api/cast/preview'))calls.push(r.postDataJSON());});
+ await preview(page);
+ await expect.poll(()=>calls.length).toBe(1);
+ expect(calls[0]).toMatchObject({id:'157336',type:'movie'});
+ await choose(page,'Play using','movy');
+ await expect.poll(()=>calls.length).toBe(2);
+ expect(calls[1]).toEqual({cancel:true});
+ expect(await(await request.get('/__test/commands')).json()).toEqual([]);
+});

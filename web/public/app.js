@@ -275,7 +275,7 @@ async function request(path,data,controller=new AbortController()){
   }catch(error){
     if(error.name==='AbortError'&&path.startsWith('catalog/'))throw new Error('Movie search took too long. Try again, or use a video link.');
     if(error.name==='AbortError'&&path.startsWith('youtube/'))throw new Error('YouTube took too long. Check the TV before trying again.');
-    if(statusRequest)throw error;
+    if(statusRequest||path==='cast/preview')throw error;
     if(error.name==='AbortError'||error instanceof TypeError){helperOnline=false;render();throw new Error('Connection interrupted. Check the TV before trying again.');}
     throw error;
   }finally{clearTimeout(timer);}

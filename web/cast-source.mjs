@@ -216,6 +216,19 @@ export function manifestHeight(url){
   const height=Number(new URL(url).pathname.match(/(?:^|\/)(?:s)?(\d{3,4})p(?:[\/._-]|$)/i)?.[1]);
   return height>0&&height<=2160?height:null;
 }
+// While a preview is open, allow the player shell and title metadata only.
+// In particular, do not infer that a fetch is safe from its file extension.
+export function previewRequest(request){
+ const url=new URL(request.url()),kind=request.resourceType();
+ if(url.protocol!=='https:'||url.port||url.username||url.password)return false;
+ if(kind==='document')return url.hostname==='cinesrc.st'&&/^\/embed\/(movie|tv)\/\d+$/.test(url.pathname);
+ if(kind==='script'||kind==='stylesheet')return url.hostname==='cinesrc.st';
+ if(kind==='other'&&url.hostname==='cinesrc.st'&&url.pathname.endsWith('.wasm'))return true;
+ if(!['xhr','fetch'].includes(kind))return false;
+ if(url.hostname==='api.themoviedb.org')return url.pathname.startsWith('/3/');
+ if(url.hostname!=='cinesrc.st')return false;
+ return /^\/api\/(?:[\w-]+|c\/[\w/-]+|subtitles\/search)$/.test(url.pathname)||url.pathname.endsWith('.wasm');
+}
 export class MovieSource{
   // Shared by rendition views, keyed by segment rather than by session so a
   // slow HD request doesn't make the newly selected lower stream look slow.
@@ -277,8 +290,8 @@ export class MovieSource{
     if(this.closed)throw new RemoteError('The video session has ended.',409);
     return view;
   }
-  async open(value,{signal,catalog,sharedBrowser,acquireBuffer,allowFallback=false,onFallback=()=>{},onStage=()=>{},onPlayerReady=()=>{},onSubtitles=()=>{},onTiming=()=>{},onDiagnostic=()=>{},onFetch=()=>{},position=0,quality=480,inspectOnly=false,keepTracks=false}={}){
-    this.onDiagnostic=onDiagnostic;this.onFetch=onFetch;const started=performance.now();let phaseStarted=started;
+  async open(value,{preview,signal,catalog,sharedBrowser,acquireBuffer,allowFallback=false,onFallback=()=>{},onStage=()=>{},onPlayerReady=()=>{},onSubtitles=()=>{},onTiming=()=>{},onDiagnostic=()=>{},onFetch=()=>{},position=0,quality=480,inspectOnly=false,keepTracks=false}={}){
+    this.onDiagnostic=onDiagnostic;this.onFetch=onFetch;let started=performance.now();let phaseStarted=started;
     const timing=phase=>{const now=performance.now();onTiming({phase,ms:Math.round(now-phaseStarted)});phaseStarted=now;};
     const url=movieURL(value);if(!await publicGuard()(url))throw new RemoteError('This address is not a reachable public HTTPS video page.');
     if(signal?.aborted)throw new RemoteError('Playback cancelled.');
@@ -295,7 +308,18 @@ export class MovieSource{
     if(this.closed){await this.context.close();throw new RemoteError('Playback cancelled.');}
     const allowed=publicGuard(),site=new URL(url),route=providerRoute(site);
     const lightweight=this.shared||route||['www.movy.sc','cinejoy.pk','www.cinejoy.pk','aether.st'].includes(site.hostname);
-    await this.context.route('**/*',async route=>{try{if(lightweight&&['image','font'].includes(route.request().resourceType()))return await route.abort();await (await allowed(route.request().url())?route.continue():route.abort());}catch{}});
+    await this.context.route('**/*',async route=>{
+     try{
+      const request=route.request(),kind=request.resourceType();
+      if(lightweight&&['image','font'].includes(kind))return await route.abort();
+      // Give an in-flight relay read priority over the embedded player's duplicate.
+      if(kind==='xhr'&&this.jobs.has(request.url()))await this.jobs.get(request.url()).catch(()=>{});
+      if(preview&&!preview.playing&&!previewRequest(request)){
+        if(!await preview.gate)return await route.abort();
+      }
+      await (await allowed(request.url())?route.continue():route.abort());
+     }catch{await route.abort().catch(()=>{});}
+    });
     await this.context.routeWebSocket('**/*',ws=>ws.close());
     this.page=await this.context.newPage();
     this.context.on('page',p=>{if(p!==this.page)p.close().catch(()=>{});});
@@ -331,6 +355,13 @@ export class MovieSource{
       return result;
     };
     if(direct&&(!response||response.status()===404||response.status()>=500)&&!this.closed)response=await normalPage();
+    if(preview){
+      const opts=await preview.gate;
+      if(!opts||this.closed)throw new RemoteError('Preview cancelled.');
+      ({quality,position,acquireBuffer,allowFallback,onFallback,onTiming,onDiagnostic,onFetch,onSubtitles}=opts);
+      this.onDiagnostic=onDiagnostic;this.onFetch=onFetch;
+      started=phaseStarted=performance.now();
+    }
     const directDeadline=Date.now()+16000;
     if(response&&response.status()>=400)throw new RemoteError('The provider page is unavailable. Try another provider.');
     timing('navigation');
@@ -426,9 +457,10 @@ export class MovieSource{
     const index=()=>Math.max(0,this.playlist.segments.findLastIndex(s=>s.start<=position));
     this.fastRetry=fallback.length>0;
     try{
+      const began=performance.now();
       await this.prepareMedia(position,allowFallback||racing);
       // Every automatic candidate must fill the same startup buffer before winning.
-      if(allowFallback||racing)await this.prime(index());
+      if(allowFallback||racing)await this.prime(index(),22,began);
     }catch(error){
       if(!fallback.length||!error.retryable||this.closed)throw error;
       this.fastRetry=false;
@@ -560,6 +592,7 @@ export class MovieSource{
       try{return await this.fetchBytes(this.frame,url,limit,attempt===0?12000:attempt===1?8500:18000);}catch(error){
         const status=Number(error.message?.match(/Source HTTP (\d+)/)?.[1]);
         if(this.closed||(this.fastRetry&&attempt===1&&error.sourceKind==='timeout')||['too-large','frame-closed'].includes(error.sourceKind)||attempt===2||(status&&status<500&&![408,429].includes(status)))throw error;
+        this.hadStartupRetry=true;
         this.onDiagnostic?.({event:/timeout|abort/i.test(error.message)?'source-timeout':'source-retry',status});
         this.onFetch?.({retry:true});
         await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
@@ -576,7 +609,26 @@ export class MovieSource{
     if(this.audioPlaylist){const start=this.playlist.segments[Math.min(index,this.playlist.segments.length-1)]?.start||0;const audioIndex=audioSegmentAt(this.audioPlaylist,start);jobs.push(this.bufferTrack(this.audioPlaylist,audioIndex,count));}
     await Promise.all(jobs);
   }
-  async prime(index,seconds=22){
+  // Start early only after two complete video chunks and twelve continuous
+  // seconds on every track arrived at over twice real time, without retries.
+  fastStartReady(index,elapsed){
+    if(this.closed||this.hadStartupRetry||elapsed>5500)return false;
+    const start=this.playlist.segments[index].start;
+    const covers=(list,first,min)=>{
+      for(let i=first;i<list.segments.length&&i<first+12;i++){
+        const segment=list.segments[i];
+        if(!this.cache.has(segment.url))return false;
+        if(i-first+1>=min&&segment.start+segment.duration>=start+12)return true;
+      }
+      return false;
+    };
+    if(!covers(this.playlist,index,2))return false;
+    const audio=this.audioPlaylist;
+    return !audio||covers(audio,audioSegmentAt(audio,start),1);
+  }
+  async prime(index,seconds=22,began=null){
+    let release;
+    const early=began===null?null:new Promise(resolve=>{release=resolve;});
     const start=this.playlist.segments[index].start;
     const fill=async(playlist,first,workers)=>{
       let cursor=first;
@@ -585,13 +637,21 @@ export class MovieSource{
               playlist.segments[cursor].start<start+seconds){
           const segment=playlist.segments[cursor++];
           await this.read(segment.url);
+          if(release&&this.fastStartReady(index,performance.now()-began)){
+            this.earlyIndex=index;release();release=null;
+          }
         }
       };
       await Promise.all(Array.from({length:workers},pump));
     };
     const jobs=[fill(this.playlist,index,3)];
     if(this.audioPlaylist)jobs.push(fill(this.audioPlaylist,audioSegmentAt(this.audioPlaylist,start),2));
-    await Promise.all(jobs);
+    const full=Promise.all(jobs);
+    if(!early)return full;
+    // Keep the normal 22s fill running. Relay reads share the same pending
+    // jobs and retry a missing segment if the background fill failed.
+    full.catch(()=>{this.earlyIndex=null;});
+    await Promise.race([full,early]);
   }
   async *trackStream(playlist,index){
     if(playlist.init)yield await this.read(playlist.init);
