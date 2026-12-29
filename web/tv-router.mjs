@@ -9,6 +9,7 @@ export class TVRemote{
  hasSavedPairing(){return this.adapter().hasSavedPairing();}
  connect(options){return this.adapter().connect(options);}
  disconnect(message){return this.adapter().disconnect(message);}
+ retryNow(){return this.adapter().retryNow();}
  resume(){return this.adapter().resume();}
  configureReconnect(value){return this.adapter().configureReconnect(value);}
  key(value){return this.adapter().key(value);}

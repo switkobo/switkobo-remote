@@ -24,6 +24,13 @@ export class LGTV{
   this.pending.clear();this.controlTail=Promise.resolve();this.controlQueue=0;this.state='disconnected';this.message=message;this.loadingApps=false;this.keyboardActive=false;
  }
  disconnect(message=''){this.wanted=false;this.cancelRetry();this.closeTransport(message);}
+ retryNow(){
+  if(this.state!=='reconnecting'||!this.wanted||!this.hasSavedPairing()||this.store.data.autoReconnect===false)return;
+  const now=Date.now();
+  if(now<this.fastUntil)return;
+  this.fastUntil=now+16000;
+  this.connect({automatic:true});
+ }
  resume(){if(this.store.data.autoReconnect!==false&&this.hasSavedPairing())this.connect({automatic:true});}
  configureReconnect(enabled){if(!enabled){this.cancelRetry();if(this.state==='reconnecting'||(this.state==='connecting'&&this.automatic))this.disconnect();}else if(!['connected','connecting'].includes(this.state))this.resume();}
  fail(message,retry=false){

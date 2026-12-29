@@ -136,3 +136,16 @@ test('LG renderer discovery accepts only the selected TV’s SSDP response',asyn
  let reads=0;const socket=new Socket();const endpoint=await findLGRenderer(address,{socketFactory:()=>socket,probe:async()=>{reads++;return {renderer:`http://${address}:1234/control`};}});
  assert.equal(reads,1);assert.equal(endpoint,`http://${address}:1234/control`);assert.ok(socket.closed);
 });
+
+for(const brand of ['samsung','lg'])test(brand+' foreground retry respects reconnect settings and throttles repeated returns',()=>{
+ const store={data:{profile:{brand,address},pairing:{brand,address,certificate,token:'fixture-client-key'},autoReconnect:false}};
+ const remote=new TVRemote(store),tv=remote.adapter(),attempts=[];
+ tv.connect=options=>attempts.push(options);
+ tv[brand==='lg'?'wanted':'connectionWanted']=true;
+ tv.state='reconnecting';remote.retryNow();
+ store.data.autoReconnect=true;
+ tv.state='connected';remote.retryNow();
+ assert.deepEqual(attempts,[]);
+ tv.state='reconnecting';remote.retryNow();remote.retryNow();
+ assert.deepEqual(attempts,[{automatic:true}]);
+});
