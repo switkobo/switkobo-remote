@@ -1,4 +1,11 @@
 import {RemoteError} from './protocol.mjs';
+// AAC boundaries can trail the matching video boundary by a few milliseconds.
+// Flooring the timestamp then starts the relay with a whole extra audio segment.
+export function audioSegmentAt(track,position){
+ const index=Math.max(0,track.segments.findLastIndex(s=>s.start<=position));
+ const next=track.segments[index+1];
+ return next&&next.start-position<=0.1&&next.start-position<position-track.segments[index].start?index+1:index;
+}
 export function mediaAddress(value,base){
  let u;try{u=new URL(value,base);}catch{throw new RemoteError('The video contains an invalid media address.');}
  if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>8192)throw new RemoteError('The video contains an unsupported media address.');return u.href;
@@ -26,7 +33,7 @@ export function parseMaster(text,base,quality=480){
  const video=supported.filter(v=>!v.height||v.height<=quality).at(-1)||supported[0];
  const audio=media.filter(m=>m.TYPE==='AUDIO'&&m['GROUP-ID']===video.AUDIO&&m.URI);
  const chosen=audio.find(m=>m.DEFAULT==='YES')||audio.find(m=>/^en(g)?$/i.test(m.LANGUAGE||''))||audio[0];
- return {video:{...video,url:video.url},audio:chosen?{...chosen,url:mediaAddress(chosen.URI,base)}:null,qualities:[...new Set(supported.map(v=>v.height).filter(h=>Number.isInteger(h)&&h>0&&h<=1080))].sort((a,b)=>a-b)};
+ return {video:{...video,url:video.url},audio:chosen?{...chosen,url:mediaAddress(chosen.URI,base)}:null,qualities:[...new Set(supported.map(v=>v.height).filter(h=>Number.isInteger(h)&&h>0&&h<=2160))].sort((a,b)=>a-b)};
 }
 export function parsePlaylist(text,base){
  safePlaylist(text);

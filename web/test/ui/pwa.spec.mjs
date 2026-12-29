@@ -28,11 +28,24 @@ test('home-screen assets and offline shell work without caching TV requests',asy
  expect(cached.some(item=>new URL(item.url).pathname.startsWith('/api/')||item.authenticated)).toBe(false);
  await context.setOffline(true);await page.reload();
  await expect(page.locator('html')).toHaveAttribute('data-volume-hold','true');
- await expect(page.locator('#notice-text')).toContainText('Cannot reach your PC');
+ await expect(page.locator('#welcome p:not(.help)')).toContainText('Retrying automatically');
  await expect(page.locator('#power')).toBeDisabled();
  await expect(page.locator('.mute')).toBeDisabled();
- await expect(page.locator('#welcome h2')).toHaveText('Waiting for your PC');
+ await expect(page.locator('#welcome h2')).toHaveText('Reconnecting…');
  await expect(page.locator('#first-connect')).toBeHidden();
+ await context.setOffline(false);
+ await expect(page.locator('#connection-label')).toHaveText('Connected on your network');
+ await expect(page.locator('.mute')).toBeEnabled();
+});
+test('a server restart recovers without a Wi-Fi change or manual refresh',async({page,request})=>{
+ // Return a real 503 so service worker control cannot bypass route interception.
+ await request.get('/__test/restarting');
+ try{
+  await expect(page.locator('#connection-label')).toHaveText('Reconnecting…');
+  await expect(page.locator('.mute')).toBeDisabled();
+ }finally{await request.get('/__test/ready');}
+ await expect(page.locator('#connection-label')).toHaveText('Connected on your network');
+ await expect(page.locator('.mute')).toBeEnabled();
 });
 test('installation guidance is platform aware and native install is user initiated',async({page},testInfo)=>{
  await page.getByRole('button',{name:'Remote settings'}).click();

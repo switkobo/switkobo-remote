@@ -24,3 +24,29 @@ test('TV HEAD probes preserve prepared output and GET serves it without a cold c
  const server=http.createServer((req,res)=>{void cast.handle({method:req.method,headers:req.headers,socket:{remoteAddress:'192.168.0.20'}},res,new URL(req.url,'http://127.0.0.1')).catch(()=>res.destroy());});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));const url='http://127.0.0.1:'+server.address().port+'/media/test-relay/video.ts';
  assert.equal((await fetch(url,{method:'HEAD'})).status,200);assert.ok(cast.warmRelay);assert.equal(conversions,0);const response=await fetch(url);assert.equal(response.status,200);assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);assert.equal(cast.warmRelay,null);assert.equal(conversions,0);assert.ok(closed>0);
 });
+
+import {processedBuffer} from '../cast-relay.mjs';
+import {setImmediate as tick} from 'node:timers/promises';
+function packet(time){
+ const b=Buffer.alloc(188);b[0]=0x47;b[3]=0x30;b[4]=7;b[5]=16;
+ b.writeUInt32BE(Math.floor(time*90000/2),6);return b;
+}
+test('processed queue uses transport time across split packets, stops at 30s and frees paused input',async()=>{
+ const raw=new PassThrough(),b=processedBuffer(raw,{burst:0});
+ const first=packet(0);raw.write(first.subarray(0,8));raw.write(first.subarray(8));
+ for(let i=1;i<=40;i++)raw.write(packet(i));
+ assert.equal(b.seconds,30);assert.equal(b.bytes,30*188);assert.ok(raw.isPaused());
+ assert.deepEqual(b.output.read(),first);b.output.destroy();await tick();
+ assert.ok(raw.destroyed);assert.equal(b.bytes,0);
+});
+test('byte bound also stops an input without advancing clocks',()=>{
+ const raw=new PassThrough(),b=processedBuffer(raw,{burst:0,maxBytes:376});
+ raw.write(packet(0));raw.write(packet(1));raw.write(packet(1));
+ assert.equal(b.bytes,376);assert.ok(raw.isPaused());b.output.destroy();
+});
+test('paced output resumes after backpressure and drains all bytes in order',async()=>{
+ const data=Array.from({length:10},(_,i)=>packet(i/100));
+ const b=processedBuffer(Readable.from(data),{seconds:.02,burst:0});
+ const out=[];for await(const piece of b.output)out.push(piece);
+ assert.deepEqual(Buffer.concat(out),Buffer.concat(data));assert.equal(b.bytes,0);
+});

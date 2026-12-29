@@ -5,11 +5,13 @@ import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import java.net.Inet4Address
 import java.net.Proxy
 import java.net.UnknownHostException
+import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 
 internal open class PlaybackError(message: String, val status: Int = 400) : Exception(message)
@@ -46,6 +48,24 @@ internal val publicNetwork = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).follow
         }
     }).build()
 
+// A retry uses a fresh HTTP/1.1 connection if a page stalls on the first
+// transport. It retains the same destination validation and TLS checks.
+private val pageRetryNetwork by lazy {
+    publicNetwork.newBuilder().protocols(listOf(Protocol.HTTP_1_1))
+        .readTimeout(15, TimeUnit.SECONDS).build()
+}
+
+internal fun <T> sourcePageRequest(isPage: Boolean, alive: () -> Boolean = { true },
+    retrying: () -> Unit = {}, request: (OkHttpClient) -> T): T {
+    try {
+        return request(publicNetwork)
+    } catch (error: InterruptedIOException) {
+        if (!isPage || Thread.currentThread().isInterrupted || !alive()) throw error
+        retrying()
+        return request(pageRetryNetwork)
+    }
+}
+
 internal fun publicUrl(value: String): HttpUrl {
     val url = value.toHttpUrlOrNull()
     if (url == null || !url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
@@ -56,12 +76,13 @@ internal fun publicUrl(value: String): HttpUrl {
     return url.newBuilder().fragment(null).build()
 }
 
-internal fun publicGet(url: HttpUrl, headers: Map<String, String> = emptyMap(), redirects: Boolean = true): Response {
+internal fun publicGet(url: HttpUrl, headers: Map<String, String> = emptyMap(), redirects: Boolean = true,
+    client: OkHttpClient = publicNetwork): Response {
     var target = publicUrl(url.toString())
     var requestHeaders = headers
     repeat(5) {
         val request = Request.Builder().url(target).apply { requestHeaders.forEach { (name, value) -> header(name, value) } }.build()
-        val response = publicNetwork.newCall(request).execute()
+        val response = client.newCall(request).execute()
         if (!redirects || response.code !in listOf(301, 302, 303, 307, 308)) return response
         response.use {
             val destination = publicUrl(target.resolve(it.header("Location").orEmpty())?.toString()

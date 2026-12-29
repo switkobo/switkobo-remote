@@ -110,6 +110,32 @@ test('paired TV reconnects after power off with backoff, without replaying comma
  sockets[2].emit('close');await until(()=>sockets.length===4);authorize(sockets[3]);
  assert.equal(tv.state,'connected');assert.deepEqual(sockets[3].sent,[]);
 });
+test('foreground retry skips long backoff, shares one burst, then returns to idle delays',t=>{
+ const {tv,sockets}=setup(t,{reconnectDelays:[30000]});
+ tv.connect();authorize(sockets[0]);sockets[0].emit('close');
+ assert.ok(tv.reconnectAt-Date.now()>29000);
+ tv.retryNow();tv.retryNow();
+ assert.equal(sockets.length,2);assert.equal(tv.state,'connecting');
+ sockets[1].emit('error',new Error('not ready'));
+ assert.ok(tv.reconnectAt-Date.now()<=400);
+ tv.retryNow();assert.equal(sockets.length,2);
+ tv.fastUntil=0;tv.connect({automatic:true});sockets[2].emit('close');
+ assert.ok(tv.reconnectAt-Date.now()>29000);
+ tv.retryNow();authorize(sockets[3]);tv.retryNow();
+ assert.equal(sockets.length,4);assert.equal(tv.state,'connected');
+ assert.deepEqual(sockets[3].sent,[]);
+});
+test('foreground retry respects pairing, authorization and disconnect choices',t=>{
+ const {tv,sockets,store}=setup(t);
+ tv.retryNow();assert.equal(sockets.length,0);
+ tv.connect();authorize(sockets[0]);tv.disconnect();tv.retryNow();
+ assert.equal(sockets.length,1);
+ tv.resume();sockets[1].emit('close');store.update({autoReconnect:false});tv.retryNow();
+ assert.equal(sockets.length,2);
+ store.update({autoReconnect:true});tv.retryNow();
+ sockets[2].emit('message',Buffer.from('{"event":"ms.channel.unauthorized"}'));
+ tv.retryNow();assert.equal(sockets.length,3);assert.equal(tv.state,'failed');
+});
 test('manual disconnect, disabled preference and forgotten pairing stop retries',async t=>{
  const {tv,store,sockets}=setup(t,{reconnectDelays:[15]});
  tv.connect();authorize(sockets[0]);sockets[0].emit('close');tv.disconnect();

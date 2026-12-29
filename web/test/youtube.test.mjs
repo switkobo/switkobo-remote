@@ -144,3 +144,18 @@ test('YouTube API uses existing helper auth and returns no screen/token secrets'
  assert.equal((await post('unlink',{})).status,400);
  assert.equal((await post('unlink',{confirm:true})).status,200);
 });
+
+test('switching Samsung to LG at the same address clears TV and YouTube pairing',async t=>{
+ const {youtube,store}=fixture(t);await youtube.pair('123456789012');
+ store.update({pairing:{address:store.data.profile.address,token:'fixture-samsung-token',certificate:'a'.repeat(64)}});
+ const tv={snapshot:()=>({state:'disconnected'}),disconnect(){},connect(){}};
+ const helper=createHelper({store,tv,youtube,port:48888,addresses:[]});
+ await new Promise(resolve=>helper.server.listen(0,'127.0.0.1',resolve));
+ const port=helper.server.address().port;helper.hosts.add('127.0.0.1:'+port);
+ t.after(()=>new Promise(resolve=>{helper.server.closeAllConnections();helper.server.close(resolve);}));
+ const response=await fetch('http://127.0.0.1:'+port+'/api/profile',{method:'POST',
+  headers:{Authorization:'Bearer '+store.data.accessKey,'Content-Type':'application/json'},
+  body:JSON.stringify({...store.data.profile,brand:'lg'})});
+ assert.equal(response.status,200);const state=await response.json();
+ assert.equal(state.profile.brand,'lg');assert.equal(state.paired,false);assert.equal(state.youtube.linked,false);
+});

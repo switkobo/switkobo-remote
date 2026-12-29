@@ -86,7 +86,10 @@ test('PC connection page shows a copyable full link and QR for the phone',async(
  await expect(page.locator('#link-0')).toHaveValue('http://192.168.0.151:48765/#access='+key);
  await page.getByRole('button',{name:'Copy private link',exact:true}).click();
  await expect(page.locator('#copy-status')).toContainText(/copied|selected/);
- await expect(page.locator('main')).toContainText('Open Remote.html');
+ await page.getByRole('button',{name:'Connection help',exact:true}).click();
+ const reopen=page.locator('#connection-help a[href$="/connect/"]');
+ await expect(reopen).toBeVisible();
+ await expect(reopen).toHaveAttribute('href',new URL('/connect/',page.url()).href);
 });
 
 test('clean connect form keeps a rejected link for retry and prevents duplicate submissions',async({page},testInfo)=>{

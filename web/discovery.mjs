@@ -1,9 +1,10 @@
 import dgram from 'node:dgram';
 import http from 'node:http';
 import {localAddress,macAddress} from './protocol.mjs';
+import {inspectLG,tvDescriptionURL} from './renderer.mjs';
 
-// Only inspect fixed Samsung endpoints on private IPv4 responders.
-// Never fetch the arbitrary LOCATION URLs supplied in SSDP messages.
+// Samsung uses a fixed endpoint. LG descriptors are accepted only on the
+// private literal responder address, without redirects or external entities.
 export function parseTVInfo(data,address) {
   localAddress(address);
   const d=data?.device;
@@ -12,7 +13,7 @@ export function parseTVInfo(data,address) {
   return {address,name:String(d.name||data.name||'Samsung TV').slice(0,60),
     model:String(d.modelName||'Samsung TV').slice(0,80),mac};
 }
-export function inspectTV(address) {
+export function inspectTV(address,location) {
   localAddress(address);
   return new Promise(resolve=>{
     let done=false;
@@ -26,17 +27,25 @@ export function inspectTV(address) {
     });
     const deadline=setTimeout(()=>{req.destroy();finish(null);},1400);
     req.on('error',()=>finish(null));
-  });
+  }).then(info=>info||inspectLG(address,location));
 }
 export function discoverTVs({addresses=[],savedAddress='',duration=2600,probe=inspectTV,socketFactory=()=>dgram.createSocket('udp4')}={}) {
   return new Promise(resolve=>{
-    const sockets=[],seen=new Set(),tasks=[],found=[];
+    const sockets=[],seen=new Set(),locations=new Set(),tasks=[],found=[];
     let closed=false;
-    const inspect=address=>{
+    const inspect=(address,location)=>{
       try{localAddress(address);}catch{return;}
-      if(closed||seen.has(address)||seen.size>=24)return;
+      if(closed||seen.size>=24)return;
+      if(seen.has(address)){
+        // A saved LG address may have been probed before its SSDP descriptor arrived.
+        if(location&&!locations.has(address)&&tvDescriptionURL(location,address)){
+          locations.add(address);tasks.push(inspectLG(address,location).then(tv=>{if(tv&&!found.some(item=>item.address===address))found.push(tv);}).catch(()=>{}));
+        }
+        return;
+      }
       seen.add(address);
-      tasks.push(Promise.resolve().then(()=>probe(address)).then(tv=>{if(tv)found.push(tv);}).catch(()=>{}));
+      if(location)locations.add(address);
+      tasks.push(Promise.resolve().then(()=>probe(address,location)).then(tv=>{if(tv)found.push(tv);}).catch(()=>{}));
     };
     if(savedAddress)inspect(savedAddress);
     const packet=Buffer.from('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n');
@@ -46,7 +55,7 @@ export function discoverTVs({addresses=[],savedAddress='',duration=2600,probe=in
         const socket=socketFactory();sockets.push(socket);
         socket.on('error',()=>{});
         socket.on('message',(message,remote)=>{
-          if(message.length<=8192 && /^HTTP\/1\.[01] 200/i.test(message.toString()))inspect(remote.address);
+          if(message.length<=8192 && /^HTTP\/1\.[01] 200/i.test(message.toString()))inspect(remote.address,/^location:\s*(.+)$/im.exec(message.toString())?.[1]?.trim());
         });
         socket.bind(0,address,()=>{
           if(closed)return;

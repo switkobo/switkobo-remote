@@ -44,7 +44,7 @@ test('disconnect and disabled controls stop sending volume',async({page,request}
 });
 
 test('Now playing volume holds repeat without seeking or changing playback',async({page,request})=>{
- await page.locator('#play-on-tv').click();await page.locator('#catalog-paste').click();await page.locator('#movie-link').fill('https://cinejoy.pk/movie/157336');await page.locator('#cast-start').click();await expect(page.locator('#cast-toggle')).toBeEnabled();
+ await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await page.locator('#movie-play').click();await expect(page.locator('#cast-toggle')).toBeEnabled();
  const p=await point(page,'#cast-volume-up');await pointer(page,'pointerdown',p);await expect.poll(async()=>(await commands(request)).length).toBeGreaterThanOrEqual(3);await pointer(page,'pointerup',p);const after=await commands(request);expect(after.every(c=>c.key==='KEY_VOLUP')).toBe(true);await page.waitForTimeout(500);expect(await commands(request)).toEqual(after);await expect(page.locator('#cast-toggle')).toHaveAttribute('aria-label','Pause movie');
 });
 

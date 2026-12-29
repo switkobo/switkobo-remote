@@ -6,7 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <application android:label="${appLabel}" android:icon="@drawable/tv_remote_icon"
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <application android:name=".RemoteApplication" android:label="${appLabel}" android:icon="@drawable/tv_remote_icon"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar"
         android:networkSecurityConfig="@xml/network_security">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
@@ -26,5 +27,6 @@
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
         <service android:name=".PlaybackService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <service android:name=".FloatingRemoteService" android:exported="false" android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>

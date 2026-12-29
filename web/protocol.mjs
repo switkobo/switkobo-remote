@@ -16,10 +16,11 @@ export function macAddress(value = '') {
 }
 export function profile(input) {
   if (!input || typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 60) throw new RemoteError('Give this TV a name of 1–60 characters.');
-  return { name: input.name.trim(), address: localAddress(input.address), mac: macAddress(input.mac) };
+  if(input.brand!==undefined&&!['samsung','lg'].includes(input.brand))throw new RemoteError('Choose Samsung or LG webOS.');
+  return { name: input.name.trim(), address: localAddress(input.address), mac: macAddress(input.mac),...(input.brand==='lg'?{brand:'lg'}:{}) };
 }
 export function shortcut(input) {
-  if (!input || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 60 || typeof input.appID !== 'string' || !/^[a-zA-Z0-9._-]{1,160}$/.test(input.appID) || typeof input.deepLink !== 'boolean') throw new RemoteError('Enter an app name, a valid Samsung app ID, and a launch mode.');
+  if (!input || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 60 || typeof input.appID !== 'string' || !/^[a-zA-Z0-9._-]{1,160}$/.test(input.appID) || typeof input.deepLink !== 'boolean') throw new RemoteError('Enter an app name, a valid TV app ID, and a launch mode.');
   return { name: input.name.trim(), appID: input.appID, deepLink: input.deepLink };
 }
 export const KEYS = new Set(['UP','DOWN','LEFT','RIGHT','ENTER','HOME','RETURN','VOLUP','VOLDOWN','MUTE','POWEROFF','SOURCE','CHUP','CHDOWN','PLAY','PAUSE','STOP','REWIND','FF','GUIDE','INFO','MENU','EXIT','RED','GREEN','YELLOW','BLUE', ...Array.from({length:10}, (_,i) => String(i))].map(k => `KEY_${k}`));

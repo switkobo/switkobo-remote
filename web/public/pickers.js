@@ -18,7 +18,7 @@
   const b=document.createElement('button');b.type='button';b.id=s.id+'-picker';b.className='picker-trigger';b.setAttribute('role','combobox');b.setAttribute('aria-haspopup','listbox');b.setAttribute('aria-expanded','false');b.dataset.selectId=s.id;
   const labels=[...s.labels||[]];if(labels.length){for(const [i,l]of labels.entries())if(!l.id)l.id=s.id+'-label-'+i;b.setAttribute('aria-labelledby',labels.map(l=>l.id).join(' '));}else b.setAttribute('aria-label',labelFor(s));
   const value=document.createElement('span');value.className='picker-value';value.id=s.id+'-display';b.setAttribute('aria-describedby',[s.getAttribute('aria-describedby'),value.id].filter(Boolean).join(' '));
-  const icon=document.createElement('img');icon.src='/icons/chevron-down.svg';icon.alt='';if(s.dataset.inlineLabel==='true'){const prefix=document.createElement('span');prefix.className='picker-prefix';prefix.textContent=labelFor(s);prefix.setAttribute('aria-hidden','true');b.append(prefix);}b.append(value,icon);
+  const icon=document.createElement('img');icon.src=s.closest('#sheet[data-kind=cast]')?'/icons/cinema-chevron-down.svg':'/icons/chevron-down.svg';icon.alt='';if(s.dataset.inlineLabel==='true'){const prefix=document.createElement('span');prefix.className='picker-prefix';prefix.textContent=labelFor(s);prefix.setAttribute('aria-hidden','true');b.append(prefix);}b.append(value,icon);
   const m={select:s,button:b,value,typed:'',typedAt:0};models.set(s,m);s.hidden=true;s.tabIndex=-1;s.setAttribute('aria-hidden','true');s.after(b);
   b.addEventListener('click',()=>{if(opened?.model===m)close(true);else open(m);});
   b.addEventListener('keydown',e=>key(m,e));s.addEventListener('change',()=>sync(m));s.addEventListener('input',()=>sync(m));sync(m);
@@ -46,9 +46,28 @@
   const popup=document.createElement('div');popup.className='picker-popup';popup.id=m.button.id+'-listbox';popup.setAttribute('role','listbox');popup.setAttribute('aria-label',labelFor(m.select));
   const host=m.button.closest('dialog[open]')||document.body;host.append(popup);opened={model:m,popup,host,active:0,rows:[],signature:''};
   m.button.setAttribute('aria-expanded','true');m.button.setAttribute('aria-controls',popup.id);renderOptions(m);
-  popup.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')e.preventDefault();});
+  // Keep focus on the trigger until the option is committed. A touch tap can
+  // otherwise focus the dialog and dismiss the list before click arrives.
+  popup.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch')e.preventDefault();});
+  let tap=null;
+  popup.addEventListener('touchstart',e=>{
+   const row=e.target.closest('[role="option"]'),t=e.touches[0];
+   tap=row&&e.touches.length===1?{row,x:t.clientX,y:t.clientY,top:popup.scrollTop,id:t.identifier}:null;
+  },{passive:true});
+  const moved=t=>!tap||popup.scrollTop!==tap.top||!t||t.identifier!==tap.id||Math.hypot(t.clientX-tap.x,t.clientY-tap.y)>10;
+  popup.addEventListener('touchmove',e=>{if(tap&&moved(e.touches[0]))tap=null;},{passive:true});
+  popup.addEventListener('touchcancel',()=>{tap=null;},{passive:true});
+  popup.addEventListener('touchend',e=>{
+   const t=e.changedTouches[0],row=tap?.row;
+   const select=row&&!e.touches.length&&!moved(t)&&opened?.popup===popup&&row.isConnected&&
+    row.contains(document.elementFromPoint(t.clientX,t.clientY));
+   tap=null;
+   if(!select||!e.cancelable)return;
+   e.preventDefault();
+   commit(Number(row.dataset.index));
+  },{passive:false});
   popup.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse'||!physicalMouseMoves.has(e))return;const row=e.target.closest('[role="option"]');if(row)setActive(Number(row.dataset.index),false);});
-  popup.addEventListener('click',e=>{const row=e.target.closest('[role="option"]');if(row)commit(Number(row.dataset.index));});
+  popup.addEventListener('click',e=>{const row=e.target.closest('[role="option"]');if(row&&opened?.popup===popup)commit(Number(row.dataset.index));});
   position();window.remoteMotion?.pickerIn(popup);
  }
  function renderOptions(m){
@@ -56,7 +75,7 @@
   for(const [i,item]of o.rows.entries()){
    const row=document.createElement('div');row.id=o.popup.id+'-'+i;row.className='picker-option';row.dataset.index=String(i);row.setAttribute('role','option');row.setAttribute('aria-selected',String(item.value===m.select.value));if(item.disabled)row.setAttribute('aria-disabled','true');
    const text=document.createElement('span');text.textContent=item.label;row.append(text);
-   if(item.value===m.select.value){const check=document.createElement('img');check.src='/icons/check.svg';check.alt='';row.append(check);}
+   if(item.value===m.select.value){const check=document.createElement('img');check.src=m.select.closest('#sheet[data-kind=cast]')?'/icons/cinema-check.svg':'/icons/check.svg';check.alt='';row.append(check);}
    o.popup.append(row);
   }
   const active=o.rows.findIndex(r=>r.value===(oldValue??m.select.value)&&!r.disabled);setActive(active>=0?active:o.rows.findIndex(r=>!r.disabled),false);position();
@@ -99,7 +118,7 @@
   if(!m.button.isConnected||!m.button.getClientRects().length||host instanceof HTMLDialogElement&&!host.open){close(false,false);return;}
   const r=m.button.getBoundingClientRect(),vv=window.visualViewport,edge=12,left=vv?.offsetLeft||0,top=vv?.offsetTop||0,width=vv?.width||innerWidth,height=vv?.height||innerHeight,bottom=top+height;
   const w=Math.min(Math.max(r.width,220),width-edge*2),x=Math.max(left+edge,Math.min(r.left,left+width-w-edge));
-  popup.style.width=w+'px';const desired=Math.min(320,popup.scrollHeight||320,height-edge*2),below=bottom-edge-r.bottom-8,above=r.top-top-edge-8,down=below>=Math.min(desired,144)||below>=above;
+  popup.style.width=w+'px';const desired=Math.min(320,popup.scrollHeight||320,height-edge*2),below=bottom-edge-r.bottom-8,above=r.top-top-edge-8,down=below>=desired||below>=above;
   const available=Math.max(44,down?below:above),h=Math.min(desired,available,height-edge*2),y=Math.max(top+edge,Math.min(down?r.bottom+8:r.top-8-h,bottom-edge-h));
   popup.style.maxHeight=h+'px';popup.style.left=x+'px';popup.style.top=y+'px';
  }

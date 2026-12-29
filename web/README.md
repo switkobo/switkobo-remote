@@ -9,9 +9,19 @@
 
 Keep the helper running and the PC awake while using the remote. To stop the helper, run **Stop Remote.cmd**. To reopen the connection page, run Start Remote again.
 
+On the PC’s remote screen, use **arrow keys** to navigate, **Enter** to select, **Backspace** to go back, and **Home** to open TV Home. Use **+ / −** for volume, **M** to mute, **Page Up / Page Down** to change channels, **P / K** for Play and Pause, and **0–9** for numbers. **Settings → Keyboard shortcuts** lists the keys and lets you turn controls off. Enter still activates a focused button, and typing in a field never sends a TV command.
+
 If the phone cannot reach the helper, check that it is on the home network and that neither device is on an isolated guest network. If Windows prompts for network access, allow Node.js on the private network. For a TV that has refused pairing, check its device connection settings and try again. Use **Connection help** for the private QR or certificate steps.
 
 ## Install on iPhone or Android
+
+Samsung and LG webOS are available in **TV details → TV brand** if network
+discovery does not find the TV. For LG, enable **LG Connect Apps** if present,
+then approve the TV Remote prompt with **Yes** or **Allow**. Wake needs the
+TV's MAC address and **Mobile TV On → Turn on via Wi-Fi**. Menu names depend
+on the webOS version. LG playback discovers the TV's DLNA video receiver.
+LG hardware verification is pending; older NetCast and non-smart LG TVs are
+not included. The web app still requires the PC helper; the Android app does not.
 
 1. After running **Start Remote.cmd** once, run **Enable Secure Remote.cmd** to set up local HTTPS. Running this command restarts the helper, so finish any playback first.
 2. On the PC connection page, choose **Set up a new phone**. Scan its setup QR and follow the guide on your phone. On iPhone, install the profile and enable trust for **TV Remote Local CA** under **Settings → General → About → Certificate Trust Settings**. On Android, install the downloaded certificate as a CA certificate. The exact menu varies by device. Install only the certificate from your own PC.
@@ -46,9 +56,17 @@ explains where to find the code on different app versions.
 
 ## Play on TV
 
-Run **Setup Playback.cmd** on the PC to install the optional playback browser. Open **Play on TV** in the remote to search supported catalogs or use a compatible video link. Keep the PC awake until playback finishes. Only play media you’re authorized to access.
+Open **Play on TV** to search supported catalogs or paste a compatible HTTPS video page. Only play media you’re authorized to access.
+
+**Pixel host.** Keep the Pixel on the TV’s Wi-Fi. The PC can be off. The Termux runtime needs FFmpeg on PATH, Chromium in the Termux prefix, and the matching Playwright and playwright-core packages in ~/pixel-tv/node_modules. The Windows deployment keeps these dependencies on the phone. It only updates the app. Use 480p first. Subtitles rendered into the video require extra CPU.
+
+**Windows host.** Run **Setup Playback.cmd** to install the optional browser. Keep this host awake during playback.
 
 - **Now playing** includes pause, resume, seeking, available quality options, and subtitle controls. Starting playback or changing streams can take time while the helper buffers. Available resolutions depend on the source.
+- **Auto quality** is the default for new videos and history resumes. Catalog playback targets up to 720p by default. Direct links without title metadata start with a 480p target. The helper can lower quality when downloads lag and raise it as playback stabilizes. To request a specific resolution before playback, choose a server and select **Quality → Check resolutions**. Switching streams may briefly reload the TV player. Choose a resolution in Now Playing to lock it for this session. Available resolutions appear after playback starts. A stream with no known resolution stays on Auto.
+- **Recovery** retries from about 12 seconds earlier after a likely buffer interruption if the TV still identifies the same stream. Further attempts require 45 seconds of playback progress, with a maximum of three recoveries per session. Manual quality stays locked.
+- **Buffering** targets up to two minutes ahead, limited by segment size, connection speed and memory. If the reserve runs low during a sustained slowdown, the helper can pause the TV and resume when about 20 seconds are ready. During temporary gaps the helper can send MPEG-TS padding for up to a minute. The TV may still close its player.
+- **Server fallback** can check the other Movy or Cinejoy server during a prolonged automatic pause for a catalog title. A switch requires the same title and episode, runtime within three seconds, enough buffered video and a matching manually selected resolution. The original subtitles and delay carry over. Switching reopens the player and can briefly interrupt playback. Pasted links stay on their original server.
 - **History** and **Continue watching** use checkpoints stored by the helper. The remote can resume a saved title once its source is available. History is shared by phones using the same helper.
 - **Subtitles** supports source tracks, imported SRT/VTT files, and timing adjustments. For optional online search, copy `.env.example` to `.env` in `web/` and set `WYZIE_API_KEY` on the PC. One key serves all connected devices.
 

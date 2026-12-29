@@ -90,9 +90,10 @@ function presentScreen(element,key){
   window.settleMovieTabs?.();settleContentTransition();activeMotion.get(element)?.cancel();
   if(element.id!=='sheet-body'){animateUI(element,[{opacity:.25},{opacity:1}],motionTokens.content,{id:'content-change'});return;}
   const surface=sheetContentSurface(),direction=screenDepth(key)<screenDepth(previous)?-1:1;
+  const fadeOnly=sheetKind==='cast'||hasTextEntry(surface);
   animateUI($('#sheet-title'),[{opacity:.35},{opacity:1}],180,{id:'content-title'});
   if(hasTextEntry(surface))activeMotion.get(sheetPanel)?.cancel();
-  const incoming=animateUI(surface,[{opacity:0,transform:hasTextEntry(surface)?'none':'translateX('+(direction*24)+'px)'},{opacity:1,transform:'none'}],motionTokens.content,{id:'content-change'});
+  const incoming=animateUI(surface,[{opacity:0,transform:fadeOnly?'none':'translateX('+(direction*24)+'px)'},{opacity:1,transform:'none'}],motionTokens.content,{id:'content-change'});
   if(!incoming)return;
   let ghost=null,outgoing=null;
   if(prepared?.key===key){
@@ -101,7 +102,7 @@ function presentScreen(element,key){
     // Keep the outgoing image outside the scroller. Restoring the destination's
     // scroll position or hiding its tabs must not move the image being faded.
     ghost.style.cssText='position:absolute;left:'+(bounds.left-panelBounds.left-sheetPanel.clientLeft)+'px;top:'+(bounds.top-panelBounds.top-sheetPanel.clientTop)+'px;width:'+bounds.width+'px;height:'+bounds.height+'px;';ghost.append(prepared.copy);sheetPanel.append(ghost);
-    outgoing=animateUI(ghost,[{opacity:1,transform:'none'},{opacity:0,transform:'translateX('+(-direction*16)+'px)'}],120,{id:'content-exit'});
+    outgoing=animateUI(ghost,[{opacity:1,transform:'none'},{opacity:0,transform:fadeOnly?'none':'translateX('+(-direction*16)+'px)'}],120,{id:'content-exit'});
   }
   const transition={ghost,animations:[incoming,outgoing]};contentTransition=transition;
   Promise.all(transition.animations.map(a=>a?.finished.catch(()=>{}))).then(()=>{ghost?.remove();if(contentTransition===transition)contentTransition=null;});
@@ -160,7 +161,7 @@ function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;'
 const themePreference=matchMedia('(prefers-color-scheme: light)');
 function syncBrowserTheme(){
   const light=document.documentElement.dataset.theme==='light'||(!document.documentElement.dataset.theme&&themePreference.matches);
-  $('meta[name="theme-color"]').content=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  $('meta[name="theme-color"]').content=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()||(light?'#f4f4f4':'#121212');
   $('meta[name="apple-mobile-web-app-status-bar-style"]').content=light?'default':'black';
 }
 function setTheme(value){
@@ -221,12 +222,17 @@ document.addEventListener('click',event=>{
   tapFeedback();
 },true);
 
-const noticeTimings={info:2500,error:5000,exit:120},noticeStates=new Map();let lastPollError='';
+const noticeTimings={info:2500,error:5000,exit:120},noticeStates=new Map();
 function noticeState(element){if(!noticeStates.has(element))noticeStates.set(element,{token:0,timer:null,deadline:0,closing:false,message:'',error:false});return noticeStates.get(element);}
 function dismissNotice(element,immediate=false){
  const state=noticeState(element),token=++state.token;clearTimeout(state.timer);state.timer=null;state.deadline=0;state.closing=true;activeMotion.get(element)?.cancel();
  const animation=!immediate&&!element.hidden?animateUI(element,[{opacity:1},{opacity:0}],noticeTimings.exit,{id:'toast-exit'}):null;
- const finish=()=>{if(state.token===token){element.hidden=true;state.closing=false;}};
+ const finish=()=>{
+  if(state.token!==token)return;
+  // Release focus before the same button can be reused for a new message.
+  if(element.contains(document.activeElement))document.activeElement.blur();
+  if(state.token===token){element.hidden=true;state.closing=false;}
+ };
  if(animation)animation.finished.then(finish,()=>{});else finish();
 }
 function expireNotice(element){const state=noticeState(element);state.timer=null;if(element.hidden||!state.deadline||element.contains(document.activeElement))return;dismissNotice(element);}
@@ -243,12 +249,24 @@ for(const element of [$('#notice'),$('#sheet-notice')]){
  element.addEventListener('focusout',event=>{if(element.contains(event.relatedTarget))return;const state=noticeState(element);if(state.deadline&&!element.hidden){clearTimeout(state.timer);state.timer=setTimeout(()=>expireNotice(element),Math.max(0,state.deadline-Date.now()));}});
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const [element,state]of noticeStates)if(state.deadline&&Date.now()>=state.deadline)expireNotice(element);});
-function saveSnapshot(data){snapshot=data;helperOnline=true;lastPollError='';render();}
-async function request(path,data){
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),path.startsWith('catalog/')||path.startsWith('subtitles/')?55000:path.startsWith('youtube/')?35000:path==='launch'?20000:10000);
+let retryOnReturn=true,fastPollUntil=0,fastPollTimer;
+function saveSnapshot(data){
+  snapshot=data;helperOnline=true;render();
+  clearTimeout(fastPollTimer);
+  if(data.state==='connected'){fastPollUntil=0;retryOnReturn=true;}
+  else if(Date.now()<fastPollUntil&&['connecting','reconnecting'].includes(data.state)){
+    fastPollTimer=setTimeout(poll,400);
+  }
+}
+const reconnectText='Reconnecting…';
+const retryHelp='Retrying automatically. After a restart, the server may take a few minutes.';
+async function request(path,data,controller=new AbortController()){
+  const statusRequest=path==='state'||path==='retry';
+  const timer=setTimeout(()=>controller.abort(),statusRequest?3000:path.startsWith('catalog/')||path.startsWith('subtitles/')?55000:path.startsWith('youtube/')?35000:path==='launch'?20000:10000);
   try{
     const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+access,...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store'});
-    let result;try{result=await response.json();}catch{throw new Error('The helper returned an unreadable response. Restart it on your PC.');}
+    let result;try{result=await response.json();}catch{throw new Error('The remote server returned an unreadable response.');}
+    if(statusRequest&&polling!==controller)return;
     if(!response.ok){
       if(response.status===401){helperOnline=false;access='';storage.remove('remote-access');if(sheet.open)sheet.close();render();}
       throw new Error(result.error||'The request could not be completed.');
@@ -257,7 +275,8 @@ async function request(path,data){
   }catch(error){
     if(error.name==='AbortError'&&path.startsWith('catalog/'))throw new Error('Movie search took too long. Try again, or use a video link.');
     if(error.name==='AbortError'&&path.startsWith('youtube/'))throw new Error('YouTube took too long. Check the TV before trying again.');
-    if(error.name==='AbortError'||error instanceof TypeError){helperOnline=false;render();throw new Error('Cannot reach your PC. Keep it awake, run Start Remote, and connect this phone to the same Wi-Fi.');}
+    if(statusRequest)throw error;
+    if(error.name==='AbortError'||error instanceof TypeError){helperOnline=false;render();throw new Error('Connection interrupted. Check the TV before trying again.');}
     throw error;
   }finally{clearTimeout(timer);}
 }
@@ -265,16 +284,32 @@ async function action(path,data={},button=null,success=''){
   if(button?.dataset.busy==='true')return false;
   if(button){button.dataset.busy='true';button.classList.add('pending');button.disabled=true;}
   inFlight++;
-  try{const result=await request(path,data);saveSnapshot(result);if(path==='launch'&&result.launchResult?.message)notify(result.launchResult.message);else if(success)notify(success);return true;}
+  try{const result=await request(path,data);if(path==='wake'||path==='connect')fastPollUntil=Date.now()+16000;saveSnapshot(result);if(path==='launch'&&result.launchResult?.message)notify(result.launchResult.message);else if(success)notify(success);return true;}
   catch(error){notify(error.message,{error:true});return false;}
   finally{inFlight--;if(button){delete button.dataset.busy;button.classList.remove('pending');button.disabled=false;}render();}
 }
 async function poll(){
   if(polling||!access||document.hidden||inFlight)return;
-  polling=true;
-  try{saveSnapshot(await request('state'));}
-  catch(error){if(access&&lastPollError!==error.message){lastPollError=error.message;notify(error.message,{error:true});}}
-  finally{polling=false;}
+  const controller=polling=new AbortController();
+  try{
+    let state=await request('state',undefined,controller);
+    if(polling!==controller||!access||inFlight||document.hidden)return;
+    if(retryOnReturn&&state.paired&&state.autoReconnect!==false&&['reconnecting','connecting'].includes(state.state)){
+      retryOnReturn=false;
+      fastPollUntil=Date.now()+16000;
+      state=await request('retry',{},controller);
+    }
+    if(polling===controller&&access&&!inFlight)saveSnapshot(state);
+  }catch{
+    if(polling!==controller||!access||inFlight)return;
+    if(helperOnline){helperOnline=false;render();}
+  }finally{if(polling===controller)polling=false;}
+}
+function resumePolling(){
+  if(document.hidden||accessSubmitting)return;
+  retryOnReturn=true;
+  if(polling){polling.abort();polling=false;}
+  void poll();
 }
 function tvEnabled(){return helperOnline&&snapshot?.state==='connected';}
 function render(){
@@ -290,20 +325,20 @@ function render(){
   $('#page-title').textContent=view==='settings'&&access?'Settings':'TV Remote';
   const profile=snapshot?.profile;
   $('#welcome').hidden=Boolean(profile);$('#configured').hidden=!profile;
-  const waitingForPC=Boolean(access)&&!helperOnline&&!snapshot;
-  $('#welcome h2').textContent=waitingForPC?'Waiting for your PC':'Connect your Samsung TV';
-  $('#welcome p:not(.help)').textContent=waitingForPC?'Open Start Remote on your PC and connect to the same home Wi-Fi.':'Control your Samsung TV from this browser, through your Windows PC.';
-  $('#first-connect').hidden=waitingForPC;
+  const waiting=Boolean(access)&&!helperOnline&&!snapshot;
+  $('#welcome h2').textContent=waiting?reconnectText:'Connect your TV';
+  $('#welcome p:not(.help)').textContent=waiting?retryHelp:'Control your Samsung or LG webOS TV from this browser.';
+  $('#first-connect').hidden=waiting;
   $('#first-connect').disabled=!helperOnline;
-  $('#welcome .help').textContent=waitingForPC?'The app can open offline, but TV control needs the PC helper.':'Keep your PC and TV on the same network. You’ll approve the first connection on your TV.';
+  $('#welcome .help').textContent=waiting?'Stay on the same Wi-Fi as your remote server.':'Keep the TV and server on the same network. You’ll approve the first connection on your TV.';
   if(profile){$('#tv-name').textContent=profile.name;$('#settings-tv-name').textContent=profile.name;}
   else{$('#settings-tv-name').textContent='Connect a TV';}
   const connected=tvEnabled(),connecting=helperOnline&&snapshot?.state==='connecting',retrying=helperOnline&&snapshot?.state==='reconnecting';
-  const connectionText=!helperOnline?'PC not reachable':connected?'Connected on your network':connecting?(snapshot?.paired?'Reconnecting…':'Waiting for TV permission'):retrying?'Waiting for TV':snapshot?.state==='failed'?'Connection needs attention':'Not connected';
+  const connectionText=!helperOnline?reconnectText:connected?'Connected on your network':connecting?(snapshot?.paired?'Reconnecting…':'Waiting for TV permission'):retrying?'Waiting for TV':snapshot?.state==='failed'?'Connection needs attention':'Not connected';
   if($('#connection-label').textContent!==connectionText){$('#connection-label').textContent=connectionText;animateUI($('.connection'),[{opacity:.35},{opacity:1}],180);}
   $('#status-icon').src='/icons/'+(connected?'wifi':'wifi-off')+'.svg';
   $('#connection-message').hidden=connected;
-  $('#connection-message').textContent=!helperOnline?'Keep the PC awake and the helper running.':snapshot?.message||'';
+  $('#connection-message').textContent=!helperOnline?retryHelp:snapshot?.message||'';
   $('#wake').hidden=connected||connecting||!profile?.mac;
   $('#wake').disabled=!helperOnline||$('#wake').dataset.busy==='true';
   $('#power').disabled=!helperOnline||!profile||$('#power').dataset.busy==='true';
@@ -332,7 +367,7 @@ function showView(next,{animate=true}={}){const changed=view!==next;activeMotion
 function openSheet(kind,title,html){
   if(sheet.open)return;
   dismissNotice($('#notice'),true);dismissNotice($('#sheet-notice'),true);
-  sheetKind=kind;sheet.dataset.kind=kind;returnFocus=lastTrigger||document.activeElement;
+  sheetKind=kind;sheet.dataset.kind=kind;$('#close-sheet img').src=kind==='cast'?'/icons/cinema-x.svg':'/icons/x.svg';returnFocus=lastTrigger||document.activeElement;
   $('#sheet-title').textContent=title;$('#sheet-body').innerHTML=html;delete $('#sheet-body').dataset.motionScreen;
   $('#sheet-notice').hidden=true;$('#discard-prompt').hidden=true;
   sheet.showModal();sheet.scrollTop=0;$('#sheet-body').scrollTop=0;document.body.style.overflow='hidden';
@@ -432,8 +467,8 @@ $('#access-form').onsubmit=async event=>{
     await poll();
     if(helperOnline&&access){
       storage.set('remote-access',access);$('#access-input').value='';showView('remote');
-    }else{
-      access='';storage.remove('remote-access');render();
+    }else if(access){
+      storage.set('remote-access',access);showView('remote');render();
     }
   }finally{
     accessSubmitting=false;button.disabled=false;button.textContent='Connect';
@@ -486,7 +521,7 @@ function connectionContent(title,html,kind='connection',depth=1){
   discoveryVersion++;
   const motionKey='connection:'+kind+':'+depth+':'+title;
   window.remoteMotion.prepare($('#sheet-body'),motionKey);
-  sheetKind=kind;sheet.dataset.kind=kind;
+  sheetKind=kind;sheet.dataset.kind=kind;$('#close-sheet img').src=kind==='cast'?'/icons/cinema-x.svg':'/icons/x.svg';
   $('#sheet-title').textContent=title;$('#sheet-body').innerHTML=html;
   $('#sheet-notice').hidden=true;$('#discard-prompt').hidden=true;
   originalForm=formValue();$('#sheet-body').scrollTop=0;
@@ -507,7 +542,7 @@ function showTVPicker(){
   connectionFlow=null;
   const p=snapshot?.profile;
   connectionContent('Choose your TV',
-    '<p class="sheet-intro">Turn your Samsung TV on and connect it to the same Wi-Fi as your phone and PC.</p>'+
+    '<p class="sheet-intro">Turn your Samsung or LG webOS TV on and connect it to the same Wi-Fi as your phone and PC.</p>'+
     (p?'<div class="saved-device">'+tvChoice(p,tvEnabled()?'Connected · open remote':'Saved TV · tap to reconnect','saved-tv')+
     '<button class="text-action" id="edit-tv-details">Edit saved TV details</button></div>':'')+
     '<div id="discovery-results" class="device-results" aria-live="polite"></div>'+
@@ -524,7 +559,7 @@ function showTVPicker(){
 async function findTVs(){
   const version=++discoveryVersion,button=$('#search-tvs'),results=$('#discovery-results');
   button.disabled=true;button.textContent='Searching your network…';
-  results.innerHTML='<div class="discovery-empty"><img src="/icons/wifi.svg" alt=""><p>Looking for Samsung TVs</p><small>This usually takes a few seconds.</small></div>';
+  results.innerHTML='<div class="discovery-empty"><img src="/icons/wifi.svg" alt=""><p>Looking for Samsung and LG webOS TVs</p><small>This usually takes a few seconds.</small></div>';
   results.setAttribute('aria-busy','true');
   try{
     const {devices}=await request('discover',{});
@@ -543,7 +578,7 @@ async function findTVs(){
 function prepareTV(p){
   connectionFlow={profile:p,stage:'ready'};
   if(p.address===snapshot?.profile?.address&&tvEnabled()){showPairing();return;}
-  const changed=snapshot?.profile&&p.address!==snapshot.profile.address;
+  const changed=snapshot?.profile&&(p.address!==snapshot.profile.address||(p.brand||'samsung')!==(snapshot.profile.brand||'samsung'));
   connectionContent('Connect to '+p.name,
     connectionIcon('tv')+'<p class="connection-instruction">Ready to connect</p>'+
     '<p class="sheet-intro">If a permission message appears on your TV, select <strong>Allow</strong> for TV Remote.</p>'+
@@ -554,8 +589,8 @@ function prepareTV(p){
   $('#choose-another').onclick=showTVPicker;
 }
 async function connectSelected(p,button){
-  const same=p.address===snapshot?.profile?.address&&p.name===snapshot.profile.name&&p.mac===snapshot.profile.mac;
-  if(await action(same?'connect':'profile',same?{}:{name:p.name,address:p.address,mac:p.mac||'',connect:true},button)){
+  const same=p.address===snapshot?.profile?.address&&p.name===snapshot.profile.name&&p.mac===snapshot.profile.mac&&(p.brand||'samsung')===(snapshot.profile.brand||'samsung');
+  if(await action(same?'connect':'profile',same?{}:{name:p.name,address:p.address,mac:p.mac||'',brand:p.brand||'samsung',connect:true},button)){
     originalForm=formValue();connectionFlow={profile:p,stage:'pairing'};showPairing();
   }
 }
@@ -571,8 +606,8 @@ function showPairing(){
 function updatePairing(){
   if(!sheet.open||sheetKind!=='connection'||!$('#pairing-title')||!connectionFlow)return;
   const connected=tvEnabled(),waiting=helperOnline&&['connecting','reconnecting'].includes(snapshot?.state);
-  $('#pairing-title').textContent=connected?'You’re connected':!helperOnline?'PC not reachable':waiting?(snapshot?.paired?'Connecting to your TV':'Check your TV'):connectionFlow.cancelled?'Connection paused':'Couldn’t connect';
-  $('#pairing-copy').textContent=connected?connectionFlow.profile.name:!helperOnline?'Keep your PC awake with Start Remote running.':waiting?(snapshot?.paired?'Using your saved pairing. This may take a moment.':'Select Allow for TV Remote if the permission message appears.'):connectionFlow.cancelled?'Connect again whenever you’re ready.':snapshot?.message||'Turn your TV on and try again.';
+  $('#pairing-title').textContent=connected?'You’re connected':!helperOnline?reconnectText:waiting?(snapshot?.paired?'Connecting to your TV':'Check your TV'):connectionFlow.cancelled?'Connection paused':'Couldn’t connect';
+  $('#pairing-copy').textContent=connected?connectionFlow.profile.name:!helperOnline?retryHelp:waiting?(snapshot?.paired?'Using your saved pairing. This may take a moment.':'Select Allow for TV Remote if the permission message appears.'):connectionFlow.cancelled?'Connect again whenever you’re ready.':snapshot?.message||'Turn your TV on and try again.';
   $('#pairing-help').textContent=connected?'Your connection is saved for next time.':waiting&&!snapshot?.paired?'Using a USB keyboard? Use the arrow keys to select Allow, then press Enter.':'';
   const button=$('#pairing-primary');
   button.textContent=connected?'Open remote':waiting?'Cancel connection':'Try again';
@@ -584,11 +619,12 @@ function manualTV(saved=true){
   connectionFlow=null;
   const p=saved?snapshot?.profile||{name:'Samsung TV',address:'',mac:''}:{name:'Samsung TV',address:'',mac:''};
   connectionContent('TV details','<form id="tv-form"><p class="sheet-intro">Use this when your TV doesn’t appear in the network search.</p>'+
+  '<label for="tv-brand">TV brand</label><select id="tv-brand" name="brand"><option value="samsung"'+(p.brand!=='lg'?' selected':'')+'>Samsung</option><option value="lg"'+(p.brand==='lg'?' selected':'')+'>LG webOS</option></select>'+
   '<label for="tv-label">TV name</label><input id="tv-label" name="name" maxlength="60" required value="'+esc(p.name)+'">'+
   '<label for="tv-address">TV IP address</label><input id="tv-address" name="address" type="text" inputmode="decimal" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="192.168.0.25" value="'+esc(p.address)+'">'+
   '<p class="help">Find it in the TV’s network settings. Menu names vary by model.</p>'+
   '<label for="tv-mac">TV MAC address <span class="help">(optional)</span></label><input id="tv-mac" name="mac" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AA:BB:CC:DD:EE:FF" value="'+esc(p.mac)+'">'+
-  '<p class="help">Enables Wake TV when supported. A different TV address replaces the saved pairing and custom shortcuts.</p><button type="submit" class="primary wide" id="save-tv">Save and connect</button></form>','tv',2);
+  '<p class="help">For LG, enable LG Connect Apps if available. Wake needs the TV MAC and Mobile TV On (LG) or Power On with Mobile (Samsung). Switching TVs replaces the pairing and shortcuts.</p><button type="submit" class="primary wide" id="save-tv">Save and connect</button></form>','tv',2);
   $('#tv-form').onsubmit=async event=>{
     event.preventDefault();await connectSelected(Object.fromEntries(new FormData(event.target)),$('#save-tv'));
   };
@@ -621,10 +657,54 @@ $('#touchpad').addEventListener('pointerdown',event=>{if(!tvEnabled()||!event.is
 $('#touchpad').addEventListener('pointercancel',()=>gesture=null);
 $('#touchpad').addEventListener('pointerup',event=>{if(!gesture||gesture.id!==event.pointerId)return;const x=event.clientX-gesture.x,y=event.clientY-gesture.y;gesture=null;tapFeedback();sendKey(Math.max(Math.abs(x),Math.abs(y))<18?'ENTER':Math.abs(x)>Math.abs(y)?(x>0?'RIGHT':'LEFT'):(y>0?'DOWN':'UP'));});
 $('#touchpad').addEventListener('click',event=>{if(event.detail===0&&tvEnabled())sendKey('ENTER');});
+const remoteKeys=new Map([
+  ['ArrowUp','UP'],['ArrowDown','DOWN'],['ArrowLeft','LEFT'],['ArrowRight','RIGHT'],
+  ['Enter','ENTER'],['Backspace','RETURN'],['Home','HOME'],
+  ['+','VOLUP'],['=','VOLUP'],['-','VOLDOWN'],['m','MUTE'],
+  ['PageUp','CHUP'],['PageDown','CHDOWN'],['p','PLAY'],['k','PAUSE'],
+  ...Array.from({length:10},(_,i)=>[String(i),String(i)]),
+]);
+const repeatableRemoteKeys=new Set(['UP','DOWN','LEFT','RIGHT','VOLUP','VOLDOWN','CHUP','CHDOWN']);
+let keyboardControls=storage.get('remote-keyboard')!=='false';
+let keyboardRequests=0,lastKeyboardSend=-Infinity;
+$('#keyboard-shortcuts').onclick=()=>{
+  openSheet('keyboard-shortcuts','Keyboard shortcuts',`
+    <p class="sheet-intro">Use these keys while the remote screen is open and your TV is connected.</p>
+    <div class="settings-group"><label class="switch-row" for="keyboard-controls">
+      <span><strong>Keyboard controls</strong></span><input id="keyboard-controls" type="checkbox" role="switch">
+    </label></div>
+    <dl class="pc-shortcut-list">
+      <dt>Navigate</dt><dd><kbd>Arrow keys</kbd></dd>
+      <dt>Select</dt><dd><kbd>Enter</kbd></dd>
+      <dt>Back on TV</dt><dd><kbd>Backspace</kbd></dd>
+      <dt>TV Home</dt><dd><kbd>Home</kbd></dd>
+      <dt>Volume up / down</dt><dd><kbd>+</kbd> <kbd>−</kbd></dd>
+      <dt>Mute</dt><dd><kbd>M</kbd></dd>
+      <dt>Channel up / down</dt><dd><kbd>Page Up</kbd> <kbd>Page Down</kbd></dd>
+      <dt>Play / pause</dt><dd><kbd>P</kbd> <kbd>K</kbd></dd>
+      <dt>Number keys</dt><dd><kbd>0–9</kbd></dd>
+    </dl>
+    <p class="help">When a button is focused, Enter activates that button.</p>`);
+  const toggle=$('#keyboard-controls');
+  if(!toggle)return;
+  toggle.checked=keyboardControls;
+  toggle.onchange=()=>{keyboardControls=toggle.checked;storage.set('remote-keyboard',String(keyboardControls));};
+};
 document.addEventListener('keydown',event=>{
-  if(sheet.open||view!=='remote'||!tvEnabled()||['INPUT','TEXTAREA','SELECT','BUTTON'].includes(event.target.tagName)||event.ctrlKey||event.metaKey||event.altKey)return;
-  const keys={ArrowUp:'UP',ArrowDown:'DOWN',ArrowLeft:'LEFT',ArrowRight:'RIGHT',Enter:'ENTER',Backspace:'RETURN'};
-  if(keys[event.key]){event.preventDefault();sendKey(keys[event.key]);}
+  if(!keyboardControls||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||
+    (event.shiftKey&&event.key!=='+')||document.hidden||sheet.open||view!=='remote'||!tvEnabled())return;
+  const target=event.target;
+  if(target.isContentEditable||target.closest?.('input,textarea,select,[role="textbox"],[role="slider"],[role="listbox"],[role="combobox"],[role="spinbutton"]'))return;
+  if(event.key==='Enter'&&target.closest?.('button,a[href],summary,[role="button"],[role="link"]'))return;
+  const key=remoteKeys.get(event.key)||remoteKeys.get(event.key.toLowerCase());
+  if(!key)return;
+  event.preventDefault();
+  const now=performance.now();
+  if(event.repeat&&(!repeatableRemoteKeys.has(key)||keyboardRequests||now-lastKeyboardSend<120))return;
+  lastKeyboardSend=now;
+  keyboardRequests++;
+  tapFeedback();
+  void sendKey(key).finally(()=>{keyboardRequests--;});
 });
 function moreControls(){
   const key=(label,value)=>'<button class="key" data-key="'+value+'">'+label+'</button>';
@@ -694,9 +774,9 @@ function shortcutOverview(){
 function shortcutEditor(){
   connectionContent('Add a shortcut',
     '<button id="back-shortcuts" class="text-action shortcut-back"><img src="/icons/arrow-left.svg" alt="">Back to shortcuts</button>'+
-    '<form id="shortcut-form"><p class="sheet-intro">For apps with a known Samsung app ID. This adds a remote button; it doesn’t install an app.</p>'+
+    '<form id="shortcut-form"><p class="sheet-intro">For apps with a known TV app ID. This adds a remote button; it doesn’t install an app.</p>'+
     '<label for="app-name">App name</label><input id="app-name" name="name" required maxlength="60" placeholder="Name on your remote">'+
-    '<label for="app-id">Samsung app ID</label><input id="app-id" name="appID" required maxlength="160" autocapitalize="none" spellcheck="false" placeholder="Samsung app ID">'+
+    '<label for="app-id">TV app ID</label><input id="app-id" name="appID" required maxlength="160" autocapitalize="none" spellcheck="false" placeholder="TV app ID">'+
     '<label for="launch-mode">Launch mode</label><select id="launch-mode" name="mode"><option value="deep">Standard (deep link)</option><option value="native">Native launch</option></select>'+
     '<p class="help">Keep Standard unless the app’s instructions specify native launch.</p>'+
     '<button class="primary wide" id="save-app">Save shortcut</button></form>','shortcuts',2);
@@ -754,8 +834,9 @@ $('#quick-apps').onclick=event=>{
   const app=quickApps().find(app=>app.appID===button.dataset.app);
   if(app)action('launch',{name:app.name,appID:app.appID,deepLink:app.deepLink},button,'Launch request sent. If the app does not open, choose it from TV Home.');
 };
-window.addEventListener('online',poll);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+window.addEventListener('online',resumePolling);
+window.addEventListener('pageshow',event=>{if(event.persisted)resumePolling();});
+document.addEventListener('visibilitychange',resumePolling);
 render();poll();setInterval(poll,1500);
 
 // Safari may still double-tap zoom between disabled/enabled button states.

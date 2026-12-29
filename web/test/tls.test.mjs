@@ -1,12 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'node:https';import tls from 'node:tls';
-import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {join} from 'node:path';
 import {X509Certificate} from 'node:crypto';
 import {tvAgent,certificateHash} from '../tv.mjs';
 test('TLS pinning blocks changed certificates before sending HTTP credentials',async t=>{
- const key=readFileSync(new URL('./fixtures/tv-test-key.pem',import.meta.url));
- const cert=readFileSync(new URL('./fixtures/tv-test-cert.pem',import.meta.url));
+ // Generate a throwaway TV identity in memory. Never persist the private key.
+ const args=['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-keyout','-'];
+ const run=bin=>spawnSync(bin,args,{windowsHide:true,timeout:15000});
+ let result=run('openssl');
+ if(result.error?.code==='ENOENT'&&process.platform==='win32'&&process.env.ProgramFiles)
+   result=run(join(process.env.ProgramFiles,'Git','usr','bin','openssl.exe'));
+ if(result.error)throw result.error;
+ assert.equal(result.status,0,'OpenSSL could not create the temporary test identity');
+ const {stdout:cert}=result,key=cert;
  const fingerprint=certificateHash(new X509Certificate(cert).raw);
  let received=0,auth;
  const server=https.createServer({key,cert},(req,res)=>{received++;auth=req.headers.authorization;res.end('ok');});

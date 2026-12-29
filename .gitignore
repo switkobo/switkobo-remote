@@ -21,6 +21,9 @@ web/playwright-report/
 .env
 .env.*
 !.env.example
+
+/Pixel-Remote-Private.png
+
 android/.gradle/
 android/.kotlin/
 android/.idea/
@@ -36,3 +39,10 @@ android/local.properties
 *.keystore
 *.p12
 *.pfx
+
+# Local helper certificates and private exports
+*.key
+*.pem
+*.cer
+*.crt
+*.tgz
