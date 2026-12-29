@@ -25,18 +25,18 @@ test('returning to search keeps every input ancestor stationary and accepts touc
  await page.locator('#movie-search-clear').click();await page.keyboard.type('Breaking Bad');await page.locator('#movie-search-submit').click();await expect(page.locator('#movie-result-tv-1396')).toBeVisible();expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 test('title search previews real-shaped metadata without sending anything to the TV and preserves results',async({page,request})=>{
- await expect(page.getByRole('heading',{name:'Find something to watch',exact:true})).toBeVisible();await expect(page.locator('#movie-link')).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'Play on TV',exact:true})).toBeVisible();await expect(page.locator('#movie-link')).toHaveCount(0);
  await search(page);await expect(page.locator('.movie-result')).toHaveCount(2);await expect(page.locator('#movie-result-157336')).toContainText('2014');await expect(page.locator('#movie-result-529107')).toContainText('2015');
  await expect(page.locator('#movie-result-157336 .movie-art img')).toHaveAttribute('src',/^data:image/);
  await page.locator('#movie-result-157336').click();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');await expect(page.getByRole('heading',{name:'Interstellar',exact:true})).toBeVisible();
  expect(await(await request.get('/__test/commands')).json()).toEqual([]);
  await page.locator('#catalog-back').click();await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Interstellar');await expect(page.locator('#movie-result-157336')).toBeFocused();
  await page.getByRole('button',{name:'Close sheet'}).click();await page.locator('#play-on-tv').click();await expect(page.locator('.movie-result')).toHaveCount(2);
- await page.locator('#catalog-paste').click();await expect(page.locator('#movie-link')).toBeVisible();await page.locator('#catalog-return').click();await expect(page.locator('.movie-result')).toHaveCount(2);
+ await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await expect(page.locator('.movie-result')).toHaveCount(2);
 });
 test('play uses the chosen source and quality; browsing preserves playback until replacement confirmation',async({page,request})=>{
  await preview(page);await choose(page,'Play using','movy');await choose(page,'Quality','720');
- const started=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#movie-play').click();expect((await started).postDataJSON()).toMatchObject({url:'https://www.movy.sx/movie/157336',quality:720});
+ const started=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#movie-play').click();expect((await started).postDataJSON()).toMatchObject({url:'https://www.movy.sc/movie/157336',quality:720});
  await expect(page.locator('#cast-title')).toHaveText('Interstellar');await page.locator('#cast-browse').click();await page.locator('#movie-result-529107').click();await expect(page.locator('#movie-play')).toBeEnabled();
  await page.locator('#movie-play').click();await expect(page.getByRole('heading',{name:'Replace the current video?',exact:true})).toBeVisible();expect(await(await request.get('/__test/commands')).json()).toEqual([]);
  await page.locator('#movie-keep').click();await expect(page.locator('#cast-title')).toHaveText('Interstellar');
@@ -47,6 +47,10 @@ test('empty results, source failures and asynchronous playback failures offer re
  await search(page,'nothing');await expect(page.locator('#movie-search-status')).toContainText('No titles found');await search(page,'error');await expect(page.locator('#movie-search-status')).toContainText('unavailable');
  await preview(page);await page.locator('#movie-play').click();await expect(page.locator('#cast-title')).toHaveText('Interstellar');await request.get('/__test/cast-error');await expect(page.locator('#movie-detail-error')).toContainText('No supported video');
  await expect(page.locator('#movie-play')).toBeEnabled();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');
+ await page.locator('#change-server').click();
+ await page.getByRole('option',{name:'SweetFox',exact:true}).click();
+ await expect(page.locator('#movie-provider-display')).toHaveText('SweetFox');
+ await expect(page.locator('#movie-detail-error')).toBeHidden();
 });
 test('late searches cannot replace newer results or reopen a dismissed sheet',async({page})=>{
  await page.route('**/api/catalog/search',async route=>{const q=route.request().postDataJSON().query;if(q==='slow')await new Promise(r=>setTimeout(r,900));await route.fulfill({json:{query:q,results:[{id:q==='slow'?'1':'2',title:q,year:'2020',poster:false}]}});});
@@ -64,3 +68,15 @@ test('a rejected start retains the preview and can be retried without treating t
  await page.locator('#movie-play').click();await expect(page.locator('#movie-detail-error')).toContainText('temporarily unavailable');await expect(page.locator('#sheet-notice')).toBeHidden();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');await expect(page.locator('#connection-label')).toHaveText('Connected on your network');
  await choose(page,'Play using','movy');await page.locator('#movie-play').click();await expect(page.locator('#cast-title')).toHaveText('Interstellar');expect(attempts).toBe(2);
 });
+
+for(const [provider,url] of [['dulo','https://dulo.foo/watch/movie/157336'],['fourmovie','https://4movie.in/movie/157336']]){
+ test(provider+' is available for manual movie playback only',async({page})=>{
+  await expect(page.locator('#catalog-source option[value="'+provider+'"]')).toHaveCount(0);
+  await preview(page);
+  await choose(page,'Play using',provider);
+  const started=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));
+  await page.locator('#movie-play').click();
+  expect((await started).postDataJSON()).toMatchObject({url,manual:true});
+  await expect(page.locator('#cast-server')).toHaveValue(provider);
+ });
+}

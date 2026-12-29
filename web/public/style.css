@@ -830,6 +830,7 @@ body:has(#notice:not([hidden]))>#app-update{top:calc(154px + env(safe-area-inset
 .cast-opening-art img{width:100%;height:100%;object-fit:cover;filter:none;}
 .cast-opening-art img.poster-fallback{width:36px;height:36px;opacity:.55;filter:var(--icon);}
 #sheet .cast-opening h3{max-width:26ch;margin:0;font-size:1.4rem;line-height:1.3;letter-spacing:-.4px;overflow-wrap:anywhere;}
+#subtitle-context,#cast-player-meta,#cast-opening-meta{white-space:pre-line}
 #cast-opening-meta{max-width:32ch;margin:10px 0 0;color:var(--muted);font-size:.78rem;line-height:1.6;overflow-wrap:anywhere;}
 #cast-opening-status-slot{width:100%;}
 #cast-opening-status-slot .cast-status{justify-content:center;text-align:center;min-height:24px;margin:24px 0 14px;line-height:1.6;overflow-wrap:anywhere;}
@@ -947,3 +948,346 @@ button[data-volume-held]{opacity:.75;transform:scale(.97);}
 :root[data-ui-motion="instant"] dialog::backdrop,
 :root[data-ui-motion="instant"] #notice:not([hidden]),
 :root[data-ui-motion="instant"] #app-update:not([hidden]){animation:none!important;}
+
+/* Play on TV */
+#sheet[data-kind="cast"]{
+ --bg:#0c0c0e;--surface:#1c1c20;--segment:#323237;--active:#303033;--border:#35353a;
+ --accent:#ffd36a;--on-accent:#1a1409;--muted:#b9b8bf;--text:#fffefa;--icon:invert(97%);
+ --danger:#ffada7;color:var(--text);color-scheme:dark;caret-color:var(--accent);
+ font-variant-numeric:tabular-nums;scrollbar-color:var(--segment) transparent;
+}
+#sheet[data-kind="cast"] ::selection{background:var(--accent);color:var(--on-accent)}
+#sheet[data-kind="cast"] .sheet-panel{height:min(95svh,calc(var(--sheet-height,100dvh) - 16px));max-height:min(95svh,calc(var(--sheet-height,100dvh) - 16px));border:0;border-radius:24px;background:var(--bg)}
+#sheet[data-kind="cast"] .sheet-top{padding:10px 12px 0 18px;gap:10px}
+#sheet[data-kind="cast"] #sheet-title{font-weight:700;font-size:1.42rem;letter-spacing:-.035em;line-height:1.18}
+#sheet[data-kind="cast"] #close-sheet{border-radius:50%;width:44px;height:44px;min-height:44px;background:radial-gradient(circle,#262629 52%,transparent 54%)}
+#sheet[data-kind="cast"] #close-sheet img{width:18px;height:18px}
+#sheet[data-kind="cast"] #movie-library-nav{padding:0 18px;border:0}
+#sheet[data-kind="cast"] .movie-view-nav{background:none;gap:22px;padding:0;justify-content:flex-start}
+#sheet[data-kind="cast"] .movie-view-nav button{flex:none;position:relative;font-size:.84rem;padding:0 1px;background:none;min-height:44px;font-weight:550}
+#sheet[data-kind="cast"] .movie-view-nav button[aria-current]{color:var(--accent)}
+
+#sheet[data-kind="cast"] #sheet-body{padding:12px 16px 20px;scroll-padding-top:8px}
+#sheet[data-kind="cast"] .movie-search-form{padding:0;margin:0;position:static}
+#sheet[data-kind="cast"] .movie-search-field{border-radius:13px;gap:8px;padding:1px 3px 1px 13px}
+#sheet[data-kind="cast"] .movie-search-field:focus-within{box-shadow:none}
+#sheet[data-kind="cast"] #movie-search{color:var(--text);font-size:16px;padding:9px 0}
+#sheet[data-kind="cast"] #movie-search::placeholder{color:var(--muted)}
+#sheet[data-kind="cast"] #movie-search-submit{background:transparent}
+#sheet[data-kind="cast"] #movie-search-submit img{width:19px;height:19px}
+#sheet[data-kind="cast"] :is(.primary,#cast-toggle,.resume-now) img{filter:brightness(.08)}
+#sheet[data-kind="cast"] .catalog-filters{display:flex;gap:14px;margin:2px 0 6px;justify-content:space-between}
+#sheet[data-kind="cast"] .catalog-filters>div{display:flex;align-items:center;gap:5px;min-width:0}
+#sheet[data-kind="cast"] .catalog-filters label{font-size:.72rem;color:var(--muted);margin:0;font-weight:400}
+#sheet[data-kind="cast"] .catalog-filters .picker-trigger{padding:0 1px;min-height:44px;gap:4px;width:auto;border:0;background:none;box-shadow:none;font-size:.8rem;font-weight:600}
+#sheet[data-kind="cast"] .catalog-filters .picker-trigger img{width:15px}
+#sheet[data-kind="cast"] .picker-popup{background:#212125;border:0;color:var(--text)}
+#sheet[data-kind="cast"] .picker-option[aria-selected=true]{background:#393324;color:var(--accent)}
+#sheet[data-kind="cast"] .catalog-status:empty,#sheet[data-kind="cast"] .movie-results:empty{display:none}
+#sheet[data-kind="cast"] :is(.continue-watching,.discover-section){margin:14px 0 0}
+#sheet[data-kind="cast"] :is(.continue-watching,.discover-section) h3{font-size:1.09rem;letter-spacing:-.028em;margin:0 0 11px}
+#sheet[data-kind="cast"] .home-more{float:right;background:none;color:var(--accent);padding:0 2px 0 15px;min-height:44px;margin:-9px 0;font-size:.77rem}
+#sheet[data-kind="cast"] .home-explore{margin:18px 0;color:var(--accent);font-size:.8rem}
+#sheet[data-kind="cast"] .watch-row{gap:11px;border-radius:0;border:0}
+#sheet[data-kind="cast"] .watch-row .watch-art{width:57px;height:84px;border-radius:7px}
+#sheet[data-kind="cast"] .watch-copy strong{font-size:.91rem}
+#sheet[data-kind="cast"] .watch-copy small{font-size:.73rem}
+#sheet[data-kind="cast"] .watch-copy progress::-webkit-progress-value{background:var(--accent)}
+.resume-line{display:flex;align-items:center;gap:15px}
+#sheet .resume-line .watch-row{flex:1;min-width:0;border:0}
+.resume-line .watch-chevron{display:none}
+#sheet .resume-now{min-height:44px;width:44px;background:var(--accent);border-radius:50%;padding:0 0 0 2px}
+#sheet .resume-now img{width:19px}
+#sheet[data-kind="cast"] .discover-section .movie-results{grid-auto-columns:37%;gap:11px;padding-bottom:7px;scrollbar-width:none;margin-right:-16px;padding-right:16px}
+#sheet[data-kind="cast"] .movie-result{align-self:start;position:relative}
+#sheet[data-kind="cast"] .movie-result>strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.3;font-size:.83rem;margin:8px 0 3px}
+#sheet[data-kind="cast"] .movie-result>small{font-size:.72rem}
+#sheet[data-kind="cast"] .movie-art{background:#212124;border-radius:9px}
+#sheet[data-kind="cast"] .movie-rating{margin-top:5px;gap:4px;font-size:.7rem}
+#sheet[data-kind="cast"] .movie-rating>img{filter:brightness(0) saturate(100%) invert(84%) sepia(73%) saturate(741%) hue-rotate(330deg);opacity:1}
+#sheet[data-kind="cast"] .movie-rating strong{color:var(--accent)}
+#sheet[data-kind="cast"] .discover-note{margin:0 0 14px}
+#sheet[data-kind="cast"] #movie-browse-footer{background:var(--bg);border:0;padding:4px 17px max(5px,env(safe-area-inset-bottom))}
+#sheet #choose-video{min-height:44px;padding:0;background:none;font-size:.82rem}
+#choose-video img{width:19px;height:19px}
+#transfer-note,#file-confirm{width:100%;font-size:.79rem;overflow-wrap:anywhere;margin:8px 0 0}
+#file-confirm small{display:block;font-size:.75rem;margin:4px 0 10px}
+#sheet[data-kind="cast"] .catalog-back{margin:0;color:var(--muted)}
+#sheet[data-kind="cast"] :is(.home-feature,.movie-preview,.cast-player-identity){isolation:isolate;position:relative;overflow:hidden;background:#202126;display:grid;grid-template-columns:minmax(0,1fr) 45%;width:100%;gap:14px;border-radius:16px;text-align:left;padding:16px;margin:4px 0 18px;align-items:center}
+:is(.home-feature,.movie-preview,.cast-player-identity)::before{content:"";position:absolute;z-index:-2;inset:-24px;background:var(--cover,none) center/cover;filter:blur(20px) saturate(1.35)}
+:is(.home-feature,.movie-preview,.cast-player-identity)::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#09090be6 0%,#09090ba8 47%,#09090b38),linear-gradient(0deg,#11111566,transparent)}
+#sheet[data-kind="cast"] :is(.home-feature,.movie-preview,.cast-player-identity)>:first-child{grid-row:1;grid-column:2;border-radius:8px;box-shadow:0 6px 18px #0006}
+#sheet[data-kind="cast"] .home-feature .movie-art{height:auto}
+#sheet[data-kind="cast"] .home-feature .movie-art img:not(.poster-fallback){width:100%;height:100%;object-fit:cover;filter:none}
+.feature-content{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}
+.feature-content strong,#sheet[data-kind="cast"] :is(.movie-preview-heading,.cast-player-copy) h3{font-size:1.42rem;letter-spacing:-.035em;font-weight:700;line-height:1.1;text-wrap:balance;overflow-wrap:anywhere}
+.feature-content strong{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.feature-content small{font-size:.76rem;color:#ebe9e4;font-weight:400}
+.feature-open{font-size:.79rem;display:flex;align-items:center;gap:4px;margin-top:9px;background:#fffcf4;color:#131314;padding:10px 12px;border-radius:9px}
+.feature-open img{width:15px;height:15px;filter:none}
+#sheet[data-kind="cast"] .movie-synopsis{font-size:.89rem;line-height:1.55;margin-bottom:8px;color:#d5d4d9}
+#sheet[data-kind="cast"] .short-summary{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:0}
+#sheet[data-kind="cast"] #synopsis-more{background:none;padding:0;min-height:44px;color:var(--accent);font-size:.8rem}
+#sheet[data-kind="cast"] #movie-play{margin-top:16px}
+#sheet[data-kind="cast"] #movie-play-help{text-align:center;color:var(--muted);font-size:.73rem}
+#sheet[data-kind="cast"] #movie-detail-error:not([hidden]){background:#402931;color:#ffd3d0;padding:12px;border-radius:12px}
+#sheet[data-kind="cast"] #change-server{color:var(--accent);font-size:.83rem;margin-bottom:10px;min-height:44px}
+#sheet[data-kind="cast"] #cast-seek{--text:var(--accent)}
+#sheet[data-kind="cast"] .cast-transport{margin:14px 0 20px}
+#sheet[data-kind="cast"] #cast-player-device{color:var(--accent)}
+#sheet[data-kind="cast"] .cast-player-identity{grid-template-columns:minmax(0,1fr) 32%}
+#sheet[data-kind="cast"] .cast-player-art.has-poster{height:auto;aspect-ratio:2/3}
+@media(max-width:370px){
+ #sheet[data-kind="cast"] #sheet-body{padding-inline:12px}
+ #sheet[data-kind="cast"] .catalog-filters label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ #sheet[data-kind="cast"] .discover-section .movie-results{grid-auto-columns:43%;margin-right:-12px}
+ .feature-content strong,#sheet[data-kind="cast"] .movie-preview-heading h3{font-size:1.16rem}
+ #sheet[data-kind="cast"] :is(.home-feature,.movie-preview){padding:12px;gap:10px}
+}
+
+/* Cinema controls and typography */
+@font-face{font-family:"DM Sans";src:url("/fonts/dm-sans.woff2") format("woff2");font-weight:100 1000;font-display:swap}
+@font-face{font-family:"Barlow Condensed";src:url("/fonts/barlow-condensed.woff2") format("woff2");font-weight:600;font-display:swap}
+#sheet[data-kind="cast"],#play-on-tv{font-family:"DM Sans",-apple-system,sans-serif;font-optical-sizing:auto}
+#sheet[data-kind="cast"]{
+ --field:#1b1b20;
+ --display:"Barlow Condensed","Arial Narrow","DM Sans",sans-serif;
+ --control:16px;--caption:13px
+}
+#sheet[data-kind="cast"] #sheet-title{font-weight:720;letter-spacing:-.04em;font-size:1.47rem}
+#sheet[data-kind="cast"] :is(.feature-content strong,.movie-preview-heading h3,.cast-player-copy h3,.cast-opening h3){
+ font:600 1.86rem/1.02 var(--display);letter-spacing:-.012em;text-transform:uppercase;overflow-wrap:anywhere;text-wrap:balance
+}
+#sheet[data-kind="cast"] :is(.continue-watching,.discover-section) h3{font-weight:680;letter-spacing:-.032em}
+#sheet[data-kind="cast"] .movie-result>strong{font-weight:620;letter-spacing:-.016em}
+#sheet[data-kind="cast"] .movie-synopsis{font-size:15px;line-height:1.55}
+#sheet[data-kind="cast"] .movie-view-nav{justify-content:space-between;gap:6px}
+#sheet[data-kind="cast"] .movie-view-nav button{gap:6px;font-size:.82rem;font-weight:620;padding:0 3px;min-height:48px}
+#sheet[data-kind="cast"] .movie-view-nav img{width:18px;height:18px;opacity:.72}
+#sheet[data-kind="cast"] .movie-view-nav [aria-current] img{opacity:1;filter:brightness(0) saturate(100%) invert(85%) sepia(55%) saturate(800%) hue-rotate(325deg)}
+#sheet[data-kind="cast"] .movie-search-field{background:var(--field);border-radius:14px;box-shadow:none;gap:7px;padding:3px 3px 3px 13px}
+#sheet[data-kind="cast"] .movie-search-field>img{width:20px;height:20px;opacity:.78}
+#sheet[data-kind="cast"] #movie-search{letter-spacing:-.018em;font-weight:450;min-width:0;flex:1}
+#sheet[data-kind="cast"] #movie-search::placeholder{color:#b8b8bf;opacity:1}
+#sheet[data-kind="cast"] #movie-search-submit{width:44px;min-width:44px;padding:0;background:radial-gradient(circle,var(--accent) 54%,transparent 56%)}
+#sheet[data-kind="cast"] #movie-search-submit img{width:20px;height:20px;filter:none}
+#sheet[data-kind="cast"] #movie-search-clear{width:44px;margin-inline:-5px}
+#sheet[data-kind="cast"] .catalog-filters{display:grid;grid-template-columns:1.08fr 1fr;gap:9px;margin:9px 0 14px}
+#sheet[data-kind="cast"] .catalog-filters>div{display:block}
+#sheet[data-kind="cast"] .catalog-filters label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#sheet[data-kind="cast"] :is(.catalog-filters,.movie-options,.episode-options,.cast-subtitles) .picker-trigger,
+#sheet[data-kind="cast"] :where(input[type=text],input[type=password],input[type=search]:not(#movie-search),input[type=number],textarea,.picker-trigger){
+ background:var(--field);border-radius:12px;box-shadow:none;min-height:48px;padding:10px 12px;gap:8px;width:100%;font-size:var(--control);line-height:1.35;font-weight:520;color:var(--text)
+}
+#sheet[data-kind="cast"] :is(.movie-options,.episode-options) label{color:var(--muted);font-size:var(--caption);font-weight:550}
+#sheet[data-kind="cast"] .catalog-filters .picker-trigger{background:#141417;min-height:44px;font-size:14px;padding:9px 12px;font-weight:580}
+#sheet[data-kind="cast"] .picker-trigger>img{width:16px;height:16px;opacity:.78;flex:none}
+#sheet[data-kind="cast"] :is(.picker-trigger[aria-expanded=true],.picker-trigger:focus-visible,.movie-search-field:focus-within,input:not([type=range]):not(#movie-search):focus,textarea:focus){box-shadow:none;outline:none}
+#sheet[data-kind="cast"] .picker-option{min-height:46px;font-size:15px;gap:10px}
+#sheet[data-kind="cast"] .picker-option[aria-selected=true]{font-weight:650}
+#sheet[data-kind="cast"] :where(#movie-provider-picker,#movie-preview-quality-picker,#catalog-source-picker,#discover-source-picker,#catalog-type-picker,#discover-type-picker,#cast-quality-picker,#cast-subtitle-picker,#movie-episode-picker)::before,#sheet[data-kind="cast"] #cast-stop::before{
+ content:"";flex:none;width:18px;height:18px;background:currentColor;mask:var(--glyph) center/contain no-repeat;opacity:.82
+}
+#sheet[data-kind="cast"] :is(#catalog-source-picker,#discover-source-picker,#movie-provider-picker){--glyph:url("/icons/cinema-server.svg")}
+#sheet[data-kind="cast"] :is(#catalog-type-picker,#discover-type-picker){--glyph:url("/icons/cinema-film.svg")}
+#sheet[data-kind="cast"] #movie-episode-picker{--glyph:url("/icons/cinema-list.svg")}
+#sheet[data-kind="cast"] :is(#movie-preview-quality-picker,#cast-quality-picker){--glyph:url("/icons/cinema-quality.svg")}
+#sheet[data-kind="cast"] #cast-subtitle-picker{--glyph:url("/icons/cinema-captions.svg")}
+#sheet[data-kind="cast"] #cast-stop{--glyph:url("/icons/cinema-stop.svg");gap:5px}
+#sheet[data-kind="cast"] .is-opening #cast-stop::before{--glyph:url("/icons/cinema-x.svg")}
+#sheet[data-kind="cast"] .cast-transport img{width:32px;height:32px}
+#sheet[data-kind="cast"] .cast-transport #cast-toggle img{width:30px;height:30px}
+#sheet[data-kind="cast"] .primary img{width:21px;height:21px}
+#sheet[data-kind="cast"] .feature-open{font-weight:620;min-height:44px}
+#sheet[data-kind="cast"] .feature-open img{width:16px;height:16px}
+#sheet[data-kind="cast"] #choose-video{font-size:.85rem;gap:8px;font-weight:600}
+#sheet[data-kind="cast"] #choose-video img{width:21px;height:21px}
+@media(max-width:380px){
+ #sheet[data-kind="cast"] :is(.catalog-filters,.movie-options,.episode-options) .picker-trigger{padding-inline:9px;font-size:14px;gap:5px}
+ #sheet[data-kind="cast"] :is(.feature-content strong,.movie-preview-heading h3,.cast-player-copy h3){font-size:1.57rem}
+ #sheet[data-kind="cast"] .movie-view-nav button{font-size:.77rem;padding:0;gap:4px}
+ #sheet[data-kind="cast"] .movie-view-nav img{width:16px;height:16px}
+}
+@media(max-width:345px){
+ #sheet[data-kind="cast"] .movie-options .picker-trigger::before,#sheet[data-kind="cast"] #movie-episode-picker::before{display:none}
+ #sheet[data-kind="cast"] .movie-search-field>img{display:none}
+ #sheet[data-kind="cast"] .catalog-filters .picker-trigger{padding-inline:7px}
+ #sheet[data-kind="cast"] .catalog-filters .picker-trigger::before{width:15px;height:15px}
+ #sheet[data-kind="cast"] .catalog-filters .picker-trigger::before{display:none}
+}
+
+#sheet[data-kind="cast"] .catalog-filters .picker-trigger{min-height:44px;padding:9px 10px;gap:6px;font-size:14px}
+#sheet[data-kind="cast"] .movie-search-field:focus-within{box-shadow:none}
+#sheet[data-kind="cast"] .picker-trigger[aria-expanded=true]{box-shadow:none}
+#sheet[data-kind="cast"] .movie-options{grid-template-columns:1.12fr 1fr}
+#sheet[data-kind="cast"] .cast-secondary{gap:8px;flex-wrap:wrap}
+@media(max-width:370px){
+ #sheet[data-kind="cast"] :is(.movie-options,.episode-options,.catalog-filters) .picker-trigger{gap:5px;padding-inline:8px;font-size:14px}
+ #sheet[data-kind="cast"] :is(.catalog-filters,.movie-options) .picker-trigger::before{display:none}
+}
+
+
+/* Episode navigation stays within the current series. */
+#sheet[data-kind="cast"] .episode-actions{display:grid;grid-template-columns:1fr 1.2fr;gap:10px;margin:0 0 16px}
+#sheet[data-kind="cast"] .episode-actions button,#sheet #episode-seasons button{
+ display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;
+ color:var(--text);background:var(--surface);border:0;border-radius:12px;
+ font-size:.9rem;font-weight:650;padding:9px 6px}
+#sheet .episode-actions img,#sheet .episode-row img,#sheet #guide-next img{width:17px;height:17px;filter:var(--icon)}
+#sheet[data-kind="cast"] .episode-actions #cast-next{color:var(--accent)}
+#sheet #episode-guide .episode-intro{display:flex;align-items:center;gap:17px;margin:12px 0 18px}
+#sheet #episode-guide .episode-intro .movie-art{flex:0 0 64px;width:64px;height:96px;border-radius:8px;overflow:hidden}
+#episode-guide h3{font:600 1.85rem/1.04 'Barlow Condensed',sans-serif;text-transform:uppercase;margin:0;overflow-wrap:anywhere}
+#episode-guide .episode-intro p,#episode-info{font-size:.85rem;line-height:1.4;color:var(--muted);margin:8px 0 0}
+#sheet #guide-next{display:flex;align-items:center;text-align:left;gap:16px;padding:13px 18px;width:100%;border-radius:15px;background:var(--accent);color:var(--on-accent);font-size:.8rem;font-weight:600;margin-bottom:18px}
+#sheet #guide-next img{filter:none;flex:none}
+#guide-next strong{display:block;font-size:1rem;margin-bottom:3px;overflow-wrap:anywhere}
+#sheet #episode-seasons{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:3px 0}
+#sheet #episode-seasons button{flex:none;min-width:44px;padding-inline:11px;border-radius:22px}
+#sheet #episode-seasons span{display:flex;align-items:center;color:var(--muted);font-size:.87rem;font-weight:600;margin-right:2px}
+#sheet #preview-episodes{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;color:var(--accent);background:transparent;font-weight:650;font-size:.92rem}
+#sheet #preview-episodes img{width:17px;height:17px;filter:var(--icon)}
+@media(max-width:355px){#sheet #episode-seasons{gap:5px}#sheet #episode-seasons button{padding-inline:7px;font-size:.84rem}}
+#sheet #episode-seasons button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:#30291b}
+#episode-info{margin:12px 0 8px}
+#sheet #episode-guide .episode-row{display:grid;grid-template-columns:32px minmax(0,1fr) 20px;gap:10px;align-items:center;min-height:63px;text-align:left;width:100%;background:transparent;color:var(--text);border:0;border-radius:0;padding:13px 4px}
+#sheet #episode-guide .episode-row strong{font-size:1rem;font-weight:600;line-height:1.32;overflow-wrap:anywhere}
+#sheet .episode-row small{display:block;margin-top:4px;font-size:.78rem;font-weight:500;color:var(--muted)}
+#sheet .episode-row span{font-variant-numeric:tabular-nums;font-size:.89rem;color:var(--muted)}
+#sheet #episode-guide .episode-row[aria-current] :is(strong,small,span){color:var(--accent)}
+#sheet .episode-row img{width:15px;height:15px}
+#sheet #episode-guide .episode-row:active{background:var(--surface)}
+
+/* Play on TV uses artwork, type and spacing instead of panel edges. */
+#sheet[data-kind="cast"]{
+ --bg:#0b0b0d;--surface:#1b1b20;--field:#1b1b20;--muted:#b9b9c1;--pad:20px;
+ --gold-icon:brightness(0) saturate(100%) invert(85%) sepia(55%) saturate(800%) hue-rotate(325deg)
+}
+#sheet[data-kind="cast"] .sheet-panel{border-radius:28px}
+#sheet[data-kind="cast"] .sheet-top{padding:14px 10px 0 var(--pad)}
+#sheet[data-kind="cast"] #sheet-title{font-size:1.56rem;font-weight:690;letter-spacing:-.038em}
+#sheet[data-kind="cast"] #close-sheet{background:none}
+#sheet[data-kind="cast"] #close-sheet img{opacity:.77;width:21px;height:21px}
+#sheet[data-kind="cast"] #sheet-body{padding:10px var(--pad) 26px}
+#sheet[data-kind="cast"] #movie-library-nav{padding:4px var(--pad) 0}
+#sheet[data-kind="cast"] .movie-view-nav button{color:var(--muted);min-height:44px;font-size:.88rem;letter-spacing:-.018em;padding:0;font-weight:540}
+#sheet[data-kind="cast"] .movie-view-nav [aria-current]{color:var(--accent);font-weight:690}
+#sheet[data-kind="cast"] .movie-search-field{border-radius:26px;padding:2px 3px 2px 16px;gap:10px}
+#sheet[data-kind="cast"] .movie-search-field:focus-within{background:#26262d}
+#sheet[data-kind="cast"] .movie-search-field:focus-within>img{filter:var(--gold-icon);opacity:1}
+#sheet[data-kind="cast"] .catalog-filters{display:flex;margin:3px 0 0;gap:12px}
+#sheet[data-kind="cast"] .catalog-filters>div{max-width:53%;min-width:0}
+#sheet[data-kind="cast"] .catalog-filters .picker-trigger{background:none;max-width:100%;gap:6px;font-weight:560;padding:6px 1px;color:#dadadf;font-size:.85rem;min-height:44px}
+#sheet[data-kind="cast"] .catalog-filters .picker-value{flex:initial}
+#sheet[data-kind="cast"] .catalog-filters .picker-trigger::before{opacity:.65;width:16px;height:16px}
+#sheet[data-kind="cast"] .picker-popup{padding:7px;background:#28282e;box-shadow:0 14px 44px #0009}
+#sheet[data-kind="cast"] .picker-option{border-radius:12px}
+#sheet[data-kind="cast"] .picker-option[aria-selected=true]{background:#ffd36a19}
+#sheet[data-kind="cast"] .picker-trigger[aria-expanded=true]{color:var(--accent)}
+#sheet[data-kind="cast"] :is(.home-feature,.movie-preview,.cast-player-identity){
+ width:calc(100% + 2 * var(--pad));margin:0 calc(-1 * var(--pad)) 12px;
+ padding:20px var(--pad) 24px;grid-template-columns:minmax(0,1fr) 44%;
+ border-radius:0;background:var(--bg);gap:18px
+}
+#sheet[data-kind="cast"] :is(.home-feature,.movie-preview,.cast-player-identity)::before{
+ inset:-18px;background-position:center 35%;filter:blur(24px) saturate(1.55);opacity:.85
+}
+#sheet[data-kind="cast"] :is(.home-feature,.movie-preview,.cast-player-identity)::after{
+ background:linear-gradient(to bottom,var(--bg),transparent 27%,transparent 69%,var(--bg)),
+ linear-gradient(90deg,#0b0b0dec 0%,#0b0b0d96 48%,#0b0b0d26)
+}
+#sheet[data-kind="cast"] :is(.home-feature,.movie-preview,.cast-player-identity)>:first-child{
+ border-radius:12px;box-shadow:0 12px 22px -7px #0009
+}
+#sheet[data-kind="cast"] .feature-content{gap:10px}
+#sheet[data-kind="cast"] :is(.feature-content strong,.movie-preview-heading h3){font-size:clamp(1.65rem,8.8vw,2.25rem);line-height:1.02}
+#sheet[data-kind="cast"] .feature-open{background:#fffefa;color:#111115;border-radius:28px;gap:7px;margin-top:8px;font-size:.85rem;padding:10px 16px}
+#sheet[data-kind="cast"] .feature-content small{color:#d7d6dc;font-size:.82rem}
+#sheet[data-kind="cast"] .discover-section .movie-results{grid-auto-columns:38%;gap:14px;margin-right:calc(-1 * var(--pad));padding-right:var(--pad)}
+#sheet[data-kind="cast"] .movie-art{border-radius:11px}
+#sheet[data-kind="cast"] :is(.continue-watching,.discover-section){margin-top:22px}
+#sheet[data-kind="cast"] .home-feature+.discover-section{margin-top:8px}
+#sheet[data-kind="cast"] :is(.continue-watching,.discover-section) h3{font-size:1.15rem;margin-bottom:13px;letter-spacing:-.026em}
+#sheet[data-kind="cast"] .movie-result>strong{margin-top:10px;font-size:.86rem;font-weight:590}
+#sheet[data-kind="cast"] .home-more{font-size:.82rem;font-weight:550}
+#sheet[data-kind="cast"] #movie-browse-footer{padding-inline:var(--pad);box-shadow:0 -12px 22px #0b0b0df5}
+#sheet[data-kind="cast"] .watch-row{gap:15px;padding:10px 0}
+#sheet[data-kind="cast"] .watch-row .watch-art{width:62px;height:93px;border-radius:10px}
+#sheet[data-kind="cast"] .watch-copy strong{font-size:1rem;font-weight:630;letter-spacing:-.015em}
+#sheet[data-kind="cast"] .watch-copy small{font-size:.79rem;line-height:1.45}
+#sheet[data-kind="cast"] .watch-copy progress{height:4px;margin-top:9px}
+#sheet[data-kind="cast"] .watch-progress-summary progress{--text:var(--accent)}
+#sheet[data-kind="cast"] :is(#saved-episodes,.watch-secondary,.watch-secondary button){background:none;border:0;padding-inline:0}
+#sheet[data-kind="cast"] #saved-episodes{color:var(--accent);justify-content:flex-start;gap:10px;font-weight:580;min-height:46px;margin-bottom:7px}
+#sheet[data-kind="cast"] #saved-episodes img{width:18px;filter:var(--gold-icon)}
+#sheet[data-kind="cast"] .movie-preview-heading p{text-wrap:balance}
+#sheet[data-kind="cast"] .watch-secondary button+button{border:0}
+#sheet[data-kind="cast"] .movie-synopsis{margin-top:0;color:#c9c8d0;line-height:1.53}
+#sheet[data-kind="cast"] .catalog-back{padding:3px 0;min-height:44px;font-size:.88rem}
+#sheet[data-kind="cast"] :is(.movie-options,.episode-options){gap:12px;margin:10px 0}
+#sheet[data-kind="cast"] :is(.movie-options,.episode-options) label{font-size:.8rem;margin-left:2px;font-weight:490}
+#sheet[data-kind="cast"] :is(.movie-options,.episode-options) .picker-trigger{border-radius:15px;font-size:.94rem;font-weight:570}
+#sheet[data-kind="cast"] #movie-play{margin-top:22px;font-weight:690}
+#sheet[data-kind="cast"] :is(.primary,.secondary-action):not(#cast-toggle){border-radius:27px}
+#sheet[data-kind="cast"] .cast-player-identity{grid-template-columns:minmax(0,1fr) 33%;padding-block:13px 18px;margin-bottom:0}
+#sheet[data-kind="cast"] .cast-player-copy h3{font-size:1.94rem}
+#sheet[data-kind="cast"] #cast-player-meta{font-size:.81rem;line-height:1.4}
+#sheet[data-kind="cast"] .cast-playing:not(.is-opening)>.cast-status{margin:0;min-height:18px;font-size:.8rem}
+#sheet[data-kind="cast"] .cast-transport{margin:6px 0 13px;gap:clamp(24px,10vw,60px)}
+#sheet[data-kind="cast"] .cast-transport #cast-toggle{width:66px;height:66px;min-height:66px;padding:17px}
+#sheet[data-kind="cast"] .episode-actions{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px}
+#sheet[data-kind="cast"] .episode-actions button{background:none;gap:7px;font-weight:580;padding:0}
+#sheet[data-kind="cast"] .episode-actions #cast-next img{filter:var(--gold-icon)}
+#sheet[data-kind="cast"] .cast-subtitles .picker-trigger{background:none;padding:8px 0;min-height:46px;font-size:.95rem;gap:11px}
+#sheet[data-kind="cast"] .cast-subtitles{margin:0}
+#sheet[data-kind="cast"] .cast-subtitles .picker-prefix{font-weight:550}
+#sheet[data-kind="cast"] .cast-subtitles .picker-value{font-size:.88rem}
+#sheet[data-kind="cast"] .cast-volume{background:none;margin:3px 0 0;padding:0;min-height:48px}
+#sheet[data-kind="cast"] .cast-volume>span{font-size:.94rem;font-weight:540}
+#sheet[data-kind="cast"] #cast-subtitle-tools{min-height:44px;margin:0;width:100%;justify-content:space-between;color:var(--muted);padding-inline:0}
+#sheet[data-kind="cast"] .cast-secondary{margin-top:10px}
+#sheet[data-kind="cast"] .cast-footnote{color:var(--muted)}
+#sheet[data-kind="cast"] #episode-seasons button{background:transparent}
+#sheet[data-kind="cast"] #episode-seasons button[aria-pressed=true]{color:var(--on-accent);background:var(--accent)}
+#sheet[data-kind="cast"] #episode-guide .episode-row{gap:8px;padding:14px 0;min-height:58px}
+#sheet[data-kind="cast"] #episode-guide .episode-row strong{font-weight:550;font-size:.96rem}
+#sheet[data-kind="cast"] .episode-row[aria-current] img{filter:var(--gold-icon)}
+#sheet[data-kind="cast"] #guide-next{border-radius:18px;padding:15px 17px}
+#sheet[data-kind="cast"] .episode-intro h3{font-family:var(--display)}
+#sheet[data-kind="cast"] .episode-row:not([aria-current]) img{opacity:.64;width:13px}
+#sheet[data-kind="cast"] .episode-row span{font-weight:520;color:#a3a2ab}
+#sheet[data-kind="cast"] #episode-info{margin:17px 0 5px}
+#sheet[data-kind="cast"] .episode-intro .movie-art{border-radius:11px}
+#sheet[data-kind="cast"] .episode-intro{gap:18px}
+#sheet[data-kind="cast"] .cast-opening-progress>span{background:var(--accent)}
+#sheet[data-kind="cast"] :is(.watch-secondary,.subtitle-timing,.subtitle-result){border:none}
+#sheet[data-kind="cast"] .subtitle-text-action{min-height:46px}
+#sheet[data-kind="cast"] .subtitle-track{min-height:50px;padding:12px 14px}
+#sheet[data-kind="cast"] .subtitle-track strong{font-size:.96rem;font-weight:550}
+#sheet[data-kind="cast"] .subtitle-track[aria-checked=true]{background:#ffd36a14;color:var(--accent)}
+#sheet[data-kind="cast"] .subtitle-track[aria-checked=true] img{filter:var(--gold-icon)}
+#sheet[data-kind="cast"] .subtitle-actions button{padding:10px 0;background:none;gap:14px;min-height:46px;font-size:.94rem}
+#sheet[data-kind="cast"] .subtitle-actions{gap:0}
+#sheet[data-kind="cast"] .subtitle-small{margin-top:4px}
+#sheet[data-kind="cast"] .subtitle-action-footer{box-shadow:0 -14px 18px #0b0b0dee}
+#sheet[data-kind="cast"] .cast-secondary button{margin:0;font-size:.84rem}
+#sheet[data-kind="cast"] .cast-subtitles .picker-trigger[aria-expanded=true]{background:transparent}
+#sheet[data-kind="cast"] .cast-subtitles .picker-prefix{white-space:nowrap;min-width:max-content}
+#sheet[data-kind="cast"] .cast-subtitles .picker-value{min-width:0}
+#sheet[data-kind="cast"] .cast-subtitles .picker-trigger::before{opacity:.72}
+#sheet[data-kind="cast"] .cast-secondary #cast-stop{margin:0}
+#sheet[data-kind="cast"] #cast-opening-art.has-poster{box-shadow:0 18px 40px #0007}
+#sheet[data-kind="cast"] :is(button,textarea,input:not([type=range])){border:0}
+:root[data-input-modality="keyboard"] #sheet[data-kind="cast"] :focus-visible{outline:2px solid var(--accent);outline-offset:-3px;box-shadow:none}
+@media(max-width:370px){
+ #sheet[data-kind="cast"]{--pad:14px}
+ #sheet[data-kind="cast"] .movie-view-nav button{font-size:.79rem}
+ #sheet[data-kind="cast"] :is(.home-feature,.movie-preview,.cast-player-identity){gap:12px}
+ #sheet[data-kind="cast"] :is(.movie-options,.episode-options) .picker-trigger{padding-inline:9px;gap:5px;font-size:.87rem}
+ #sheet[data-kind="cast"] .cast-player-copy h3{font-size:1.68rem}
+ #sheet[data-kind="cast"] .catalog-filters .picker-trigger{font-size:.8rem}
+ #sheet[data-kind="cast"] .feature-open{padding:8px 12px;font-size:.8rem}
+ #sheet[data-kind="cast"] .discover-section .movie-results{grid-auto-columns:42%}
+}
+
+#sheet[data-kind="cast"] .movie-preview-heading h3{font-size:clamp(1.4rem,7.7vw,2.1rem);text-wrap:balance}

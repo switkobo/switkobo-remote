@@ -1,3 +1,4 @@
+import {VideoUploads} from './video-uploads.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import {loadHTTPS,phoneSetupPage,appleCertificateProfile} from './https-config.mjs';
@@ -7,6 +8,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {networkAddresses} from './network-addresses.mjs';
+import {advertise,localName} from './local-name.mjs';
 export {networkAddresses} from './network-addresses.mjs';
 import {writeConnectionPage,buildConnectionPage} from './connection-page.mjs';
 import {discoverTVs} from './discovery.mjs';
@@ -63,9 +65,10 @@ async function body(request,limit=16384) {
   try { const data=JSON.parse(text); if(!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(); return data; }
   catch { throw new RemoteError('The request must contain a JSON object.'); }
 }
-const contentTypes = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.json':'application/json','.webmanifest':'application/manifest+json'};
-export function createHelper({store,tv = new SamsungTV(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,library=null,subtitles=null,push=null,youtube=new YoutubeRemote(store),tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true} = {}) {
+const contentTypes = {'.woff2':'font/woff2','.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.json':'application/json','.webmanifest':'application/manifest+json'};
+export function createHelper({store,uploads=null,tv = new SamsungTV(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,library=null,subtitles=null,push=null,youtube=new YoutubeRemote(store),tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true,allowLocalName=false} = {}) {
   const hosts = new Set(['localhost','127.0.0.1',...addresses].map(host => host+':'+port));
+  if(allowLocalName&&!tlsOptions)hosts.add(localName+':'+port);
   const rates = new Map();
   let discoveryJob=null,discoveryAt=0;
   const send = (res,status,value) => {
@@ -115,10 +118,15 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
         const now=Date.now(), address=req.socket.remoteAddress;
         let rate=rates.get(address);
         if (!rate || now-rate.start > 1000) {
-          rate={start:now,count:0}; rates.set(address,rate);
+          rate={start:now,count:0,posters:0}; rates.set(address,rate);
           if (rates.size > 512) for(const [key,val] of rates) if(now-val.start>1000) rates.delete(key);
         }
-        if (++rate.count>25) throw new RemoteError('Too many requests. Wait a moment.',429);
+         // Cached posters can arrive in bursts. Keep TV commands responsive during a gallery load.
+        const overLimit=url.pathname==='/api/catalog/poster'?++rate.posters>48:++rate.count>25;
+        if (overLimit) throw new RemoteError('Too many requests. Wait a moment.',429);
+        if(url.pathname==='/api/video/chunk'&&uploads){
+          return send(res,200,await uploads.append(req,req.headers['x-transfer'],Number(req.headers['x-offset'])));
+        }
         const input = await body(req,url.pathname==='/api/subtitles/import'?4100000:16384);
         const playbackActor=/iPhone|iPad|Android|Mobile/i.test(req.headers['user-agent']||'')?'phone':/^(?:node|undici)/i.test(req.headers['user-agent']||'')?'pc-client':'browser';
         if(url.pathname.startsWith('/api/push/')){
@@ -157,28 +165,53 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
             {const added=cast.addSubtitle(input.id,{text:input.text,label:input.name,origin:'import'});return send(res,200,{...state(),added});}
           case '/api/library/manage':
             if(!library)throw new RemoteError('Viewing history is unavailable.',503);return send(res,200,library.manage(input));
+          case '/api/video/begin':
+            if(!uploads||!cast)throw new RemoteError('Device video is unavailable.',503);
+            if(cast.active())throw new RemoteError('Stop the current video first.',409);
+            return send(res,200,uploads.begin(input));
+          case '/api/video/cancel':
+            uploads?.cancel(input.id);return send(res,200,{ok:true});
+          case '/api/catalog/home': {
+            if(!catalog)return send(res,200,{popular:[]});
+            for(const source of new Set([input.source||'aether','aether','cinejoy'])){
+              const {popular}=await catalog.browse({source,type:'all',cachedOnly:true});
+              if(popular.length)return send(res,200,{popular});
+            }
+            return send(res,200,{popular:[]});
+          }
           case '/api/catalog/browse':
-            if(!catalog)throw new RemoteError('Discovery is unavailable.',503);return send(res,200,await catalog.browse({source:input.source,type:input.type,history:library?[...library.entries.values()]:[]}));
+            if(!catalog)throw new RemoteError('Discovery is unavailable.',503);return send(res,200,await catalog.browse({source:input.source,type:input.type,refresh:input.refresh===true,history:library?[...library.entries.values()]:[]}));
           case '/api/catalog/search':
             if(!catalog)throw new RemoteError('Restart the PC helper to enable movie search.',503);
             return send(res,200,await catalog.search(input.query,{source:input.source,type:input.type}));
           case '/api/catalog/details':
             if(!catalog)throw new RemoteError('Movie details are unavailable.',503);
+            if(cast?.watch?.id===input.id&&cast.watch.type===input.type&&cast.watch.source===input.source)catalog.remember?.(cast.watch);
             return send(res,200,await catalog.details(input.id,{source:input.source,type:input.type}));
           case '/api/catalog/episodes':
             if(!catalog)throw new RemoteError('Episodes are unavailable.',503);
             return send(res,200,await catalog.episodes(input.id,input.season,{source:input.source,type:input.type}));
           case '/api/catalog/poster':
             if(!catalog)throw new RemoteError('Posters are unavailable.',503);
-            if(library&&catalog.items&&!catalog.items.has((input.source||'cinejoy')+'-'+(input.type||'movie')+'-'+input.id)){const saved=[...library.entries.values()].find(e=>e.media.id===input.id&&e.media.source===(input.source||'cinejoy')&&e.media.type===(input.type||'movie'));if(saved)catalog.remember(saved.media);}
+            if(catalog.items&&!catalog.items.get((input.source||'cinejoy')+'-'+(input.type||'movie')+'-'+input.id)?.posterURL){
+              const matches=m=>m?.posterURL&&m.id===input.id&&m.source===(input.source||'cinejoy')&&m.type===(input.type||'movie');
+              const media=matches(cast?.watch)?cast.watch:[...(library?.entries.values()||[])].find(e=>matches(e.media))?.media;
+              if(media)catalog.remember(media);
+            }
             return send(res,200,await catalog.poster(input.id,input.size||'small',{source:input.source,type:input.type}));
           case '/api/cast/start':
             if(!cast)throw new RemoteError('Restart the PC helper to enable playback.',503);
             if(tv.snapshot().state!=='connected')throw new RemoteError('Connect to your TV before playing a movie.');
             {
+              if(input.uploadId){
+                if(!uploads)throw new RemoteError('Device video is unavailable.',503);
+                const localSource=uploads.take(input.uploadId);
+                try{cast.start({},{actor:playbackActor,localSource});}catch(error){localSource.close();throw error;}
+                break;
+              }
               let start=input;
               if(input.libraryKey!==undefined){if(!library)throw new RemoteError('Viewing history is unavailable.',503);const entry=library.get(input.libraryKey);start={url:entry.media.page,quality:entry.quality,media:entry.media,restart:input.restart===true};}
-              if(start.media&&catalog){const cached=catalog.items?.get((start.media.source||'cinejoy')+'-'+start.media.type+'-'+start.media.id);if(cached)start={...start,media:{...start.media,title:cached.title,year:cached.year,synopsis:cached.synopsis,genres:cached.genres,rating:cached.rating,posterURL:cached.posterURL}};}
+              if(start.media&&catalog){const cached=catalog.items?.get((start.media.source||'cinejoy')+'-'+start.media.type+'-'+start.media.id);if(cached)start={...start,media:{...start.media,title:cached.title,year:cached.year,synopsis:cached.synopsis,genres:cached.genres,rating:cached.rating,posterURL:cached.posterURL||start.media.posterURL}};}
               cast.start(start,{actor:playbackActor});break;
             }
           case '/api/cast/control':
@@ -206,6 +239,7 @@ export function createHelper({store,tv = new SamsungTV(store),port = 48765,addre
           case '/api/preferences':
             if (typeof input.autoReconnect !== 'boolean') throw new RemoteError('Choose whether to reconnect automatically.');
             store.update({autoReconnect:input.autoReconnect}); tv.configureReconnect(input.autoReconnect); break;
+          case '/api/retry': tv.retryNow(); break;
           case '/api/connect': tv.connect(); break;
           case '/api/disconnect': tv.disconnect(); break;
           case '/api/forget':
@@ -275,15 +309,23 @@ export async function start() {
     secure.port=Number(process.env.HTTPS_PORT||port+1);
     if(!Number.isInteger(secure.port)||secure.port<1024||secure.port>65535||secure.port===port)throw new Error('Choose a distinct valid HTTPS_PORT.');
   }
-  const catalog=new MovieCatalog(),library=new WatchLibrary(directory),subtitleStore=new SubtitleStore(directory,{envFile:path.join(here,'.env')}),subtitles=new SubtitleService(subtitleStore);
+  const uploads=new VideoUploads(directory),catalog=new MovieCatalog({directory}),library=new WatchLibrary(directory),subtitleStore=new SubtitleStore(directory,{envFile:path.join(here,'.env')}),subtitles=new SubtitleService(subtitleStore);
   let push=null;try{push=new UpdatePush(directory);}catch{console.warn('Update notifications are unavailable. Check notifications.json in the private helper data folder.');}
-  const cast=new CastManager({store,port,addresses,library,subtitleStore,journal:new PlaybackJournal(directory),mediaKey:key=>helper.tv.key(key)});
+  const cast=new CastManager({store,port,addresses,catalog,library,subtitleStore,journal:new PlaybackJournal(directory),mediaKey:key=>helper.tv.key(key)});
+  catalog.playing=()=>cast.active();
   const youtube=new YoutubeRemote(store),servers=[];let ready=false,networkTimer=null,closing=false;
-  const shutdown=()=>{closing=true;ready=false;clearInterval(networkTimer);youtube.cancel();push?.close();void cast.close();void catalog.close();helper.tv.disconnect();for(const server of servers)server.close();};
-  const helper=createHelper({store,port,addresses,cast,catalog,library,subtitles,push,youtube,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
+  const mdns=process.platform==='android'||process.env.PREFIX?.includes('/com.termux/')?advertise():null;
+  const shutdown=()=>{
+    if(closing)return;
+    // Bound CLI shutdown during manager updates even if a browser socket lingers.
+    if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+      setTimeout(()=>process.exit(0),5000).unref();
+    }
+    closing=true;ready=false;clearInterval(networkTimer);mdns?.stop();youtube.cancel();push?.close();void cast.close();void catalog.close();helper.tv.disconnect();for(const server of servers)server.close();};
+  const helper=createHelper({store,uploads,port,addresses,cast,catalog,library,subtitles,push,youtube,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready,allowLocalName:Boolean(mdns)});
   servers.push(helper.server);
   if(secure){
-    const secureHelper=createHelper({store,tv:helper.tv,cast,catalog,port:secure.port,addresses:addresses.filter(a=>secure.addresses.includes(a)),library,subtitles,push,youtube,tlsOptions:secure.tlsOptions,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
+    const secureHelper=createHelper({store,uploads,tv:helper.tv,cast,catalog,port:secure.port,addresses:addresses.filter(a=>secure.addresses.includes(a)),library,subtitles,push,youtube,tlsOptions:secure.tlsOptions,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
     servers.push(secureHelper.server);
   }
   try{
@@ -292,6 +334,7 @@ export async function start() {
     let signature='',updating=false,reportedPageError=false;
     const refreshConnection=async(force=false)=>{
       if(closing||updating)return;updating=true;
+      mdns?.refresh();
       try{const current=networkAddresses();if(store.data.profile){const preferred=wakeTargets(store.data.profile.address).map(t=>t.local);current.sort((a,b)=>(preferred.includes(b)?1:0)-(preferred.includes(a)?1:0));}
         const next=JSON.stringify(current);if(!force&&next===signature)return;
         // CastManager shares this array; late Wi-Fi must also become usable for video.
@@ -302,7 +345,7 @@ export async function start() {
     await refreshConnection(true);
     networkTimer=setInterval(()=>{void refreshConnection().catch(()=>{if(!reportedPageError){console.warn('Could not refresh the private connection page. Run Start Remote to retry.');reportedPageError=true;}});},5000);networkTimer.unref();
     ready=true;helper.tv.resume();push?.start();
-  }catch(error){closing=true;clearInterval(networkTimer);for(const server of servers)server.close();helper.tv.disconnect();throw error;}
+  }catch(error){closing=true;clearInterval(networkTimer);mdns?.stop();for(const server of servers)server.close();helper.tv.disconnect();throw error;}
   console.log('TV Remote is running on port '+port+(secure?' and HTTPS '+secure.port:'')+'.');
   console.log('Open this private launcher: '+path.join(directory,'Open Remote.html'));
   console.log('Keep this PC awake. Press Ctrl+C to stop.');

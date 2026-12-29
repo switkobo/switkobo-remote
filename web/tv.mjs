@@ -11,7 +11,7 @@ export function certificateHash(raw) { return createHash('sha256').update(raw).d
 
 // The TLS connection is handed to HTTP only after its leaf certificate is checked.
 // TOFU is restricted to one private literal address; persist only after TV approval.
-export function tvAgent(address, expected, observed, connectTLS = tls.connect) {
+export function tvAgent(address, expected, observed, connectTLS = tls.connect, timeoutMs = 8000) {
   localAddress(address);
   const agent = new https.Agent({keepAlive:false});
   agent.createConnection = (_options, callback) => {
@@ -23,7 +23,7 @@ export function tvAgent(address, expected, observed, connectTLS = tls.connect) {
       if (error) { socket.destroy(); callback(error); }
       else callback(null, socket);
     };
-    socket.setTimeout(8000, () => finish(new Error('TV TLS connection timed out.')));
+    socket.setTimeout(timeoutMs, () => finish(new Error('TV TLS connection timed out.')));
     socket.once('error', finish);
     socket.once('secureConnect', () => {
       const raw = socket.getPeerCertificate().raw;
@@ -45,6 +45,7 @@ export class SamsungTV {
     this.pairingTimeout = pairingTimeout; this.heartbeatMs = heartbeatMs;
     this.reconnectDelays = reconnectDelays; this.appTimeout = appTimeout; this.retryCount = 0; this.connectionWanted = false; this.reconnectAt = null; this.appStatus = 'unknown';
     this.generation = 0; this.tail = Promise.resolve(); this.pending = 0;
+    this.fastUntil = 0; this.fastAttempts = 0;
     this.state = 'disconnected'; this.message = ''; this.apps = []; this.loadingApps = false; this.keyboardActive = false;
   }
   snapshot() { return {state:this.state,message:this.message,apps:this.apps,loadingApps:this.loadingApps,keyboardActive:this.keyboardActive,reconnectAt:this.reconnectAt,appStatus:this.appStatus}; }
@@ -62,11 +63,21 @@ export class SamsungTV {
   }
   cancelRetry() { clearTimeout(this.retryTimer); this.retryTimer = null; this.reconnectAt = null; }
   disconnect(message = '') {
+    this.fastUntil = 0;
     this.connectionWanted = false; this.cancelRetry(); this.retryCount = 0;
     this.closeTransport(message);
   }
   resume() {
     if (this.store.data.autoReconnect !== false && this.hasSavedPairing()) this.connect({automatic:true});
+  }
+  // A visible remote can shorten an existing wait, never initiate a pairing
+  // or override an explicit disconnect. Multiple clients share the same burst.
+  retryNow() {
+    if (!this.connectionWanted || !this.hasSavedPairing() || this.store.data.autoReconnect === false ||
+        this.waking || this.poweringOff || !['reconnecting','connecting'].includes(this.state)) return;
+    if (Date.now() < this.fastUntil) return;
+    this.fastUntil = Date.now() + 16000; this.fastAttempts = 0;
+    if (this.state === 'reconnecting') this.connect({automatic:true});
   }
   configureReconnect(enabled) {
     if (!enabled) {
@@ -79,7 +90,9 @@ export class SamsungTV {
     if (!retry || !this.connectionWanted || this.store.data.autoReconnect === false || !this.hasSavedPairing()) {
       this.connectionWanted = false; return;
     }
-    const delay = this.reconnectDelays[Math.min(this.retryCount++,this.reconnectDelays.length - 1)];
+    const normal = this.reconnectDelays[Math.min(this.retryCount++,this.reconnectDelays.length - 1)];
+    const delay = Date.now() < this.fastUntil
+      ? Math.min(normal, [400,800,1500,2000][Math.min(this.fastAttempts++,3)]) : normal;
     this.state = 'reconnecting'; this.message = 'Waiting for your TV. The remote will reconnect when it is reachable.';
     this.reconnectAt = Date.now() + delay;
     this.retryTimer = setTimeout(() => {
@@ -99,13 +112,14 @@ export class SamsungTV {
     const generation = this.generation;
     const saved = this.store.data.pairing?.address === profile.address ? this.store.data.pairing : null;
     let fingerprint;
-    this.agent = tvAgent(profile.address, saved?.certificate, value => { fingerprint = value; });
+    const fast = saved?.token && Date.now()<this.fastUntil;
+    this.agent = tvAgent(profile.address, saved?.certificate, value => { fingerprint = value; },tls.connect,fast?3000:8000);
     const url = new URL(`wss://${profile.address}:8002/api/v2/channels/samsung.remote.control`);
     // Keep existing TV pairing identity; new pairings use the app’s public name.
     const clientName=saved?.token?(saved.clientName==='TV Remote'?'TV Remote':'Switkobo Remote'):'TV Remote';
     url.searchParams.set('name', Buffer.from(clientName).toString('base64'));
     if (saved?.token) url.searchParams.set('token', saved.token);
-    const socket = this.socketFactory(url, {agent:this.agent,followRedirects:false,maxPayload:1048576,handshakeTimeout:10000});
+    const socket = this.socketFactory(url, {agent:this.agent,followRedirects:false,maxPayload:1048576,handshakeTimeout:fast?3000:10000});
     this.socket = socket;
     let transportOpen = false;
     socket.once('open', () => { transportOpen = true; });
@@ -123,7 +137,7 @@ export class SamsungTV {
         try {
           this.store.update({pairing:{address:profile.address,certificate,clientName,token:typeof token === 'string' || typeof token === 'number' ? String(token).slice(0,4096) : saved?.token}});
         } catch { return this.fail('The TV approved this remote, but pairing could not be saved on the PC. Check the helper’s data folder.'); }
-        clearTimeout(this.deadline); this.retryCount = 0; this.state = 'connected'; this.message = '';
+        clearTimeout(this.deadline); this.fastUntil = 0; this.retryCount = 0; this.state = 'connected'; this.message = '';
         this.heartbeat = setInterval(() => {
           if (this.pongDeadline || generation !== this.generation) return;
           this.pongDeadline = setTimeout(() => {
@@ -220,7 +234,10 @@ export class SamsungTV {
       const initialGeneration=this.generation;
       await this.wakeTransport(profile);
       if(initialGeneration!==this.generation)return;
-      if(this.hasSavedPairing()&&this.state!=='connected')this.connect();
+      if(this.hasSavedPairing()&&this.state!=='connected'){
+        this.fastUntil=Date.now()+16000;this.fastAttempts=0;
+        this.connect();
+      }
       const generation=this.generation,end=Date.now()+this.wakeConnectTimeout;
       while(this.state==='connecting'&&Date.now()<end&&generation===this.generation){
         await new Promise(resolve=>setTimeout(resolve,80));

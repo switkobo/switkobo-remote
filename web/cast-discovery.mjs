@@ -24,3 +24,42 @@ export function inspectManifests(candidates,inspect,{quality=480,isClosed=()=>fa
   for(let i=0,n=workers;i<n;i++)void work();
  });
 }
+
+// Only retain small public playlists within the same frame and playback.
+// Keep the normal bounded in-page request for unknown lengths or failed reads.
+export class ManifestReads {
+  constructor(fetchBytes,onHit=()=>{}){
+    this.fetchBytes=fetchBytes;
+    this.onHit=onHit;
+    this.entries=new Map();
+  }
+  observe(response){
+    const url=response.url(),frame=response.frame(),headers=response.headers();
+    const size=Number(headers['content-length']);
+    if(this.entries.has(url)||this.entries.size>=16||response.status()!==200||
+       !Number.isInteger(size)||size<=0||size>1000000||headers['content-encoding'])return;
+    const origin=new URL(frame.url()).origin,allow=headers['access-control-allow-origin'];
+    if(!url.startsWith('https://')||origin==='null'||(new URL(url).origin!==origin&&allow!=='*'&&allow!==origin))return;
+    const body=response.body().then(b=>b.length===size&&b.toString('utf8',0,16).replace(/^\uFEFF/,'').startsWith('#EXTM3U')?b:null).catch(()=>null);
+    this.entries.set(url,{frame,body});
+  }
+  async read(frame,url){
+    const entry=this.entries.get(url);
+    if(entry?.frame===frame){
+      if(entry.job)return entry.job;
+      let timer;
+      const bytes=await Promise.race([entry.body,new Promise(r=>{timer=setTimeout(()=>r(null),1200);})]);
+      clearTimeout(timer);
+      if(bytes){this.onHit();return bytes;}
+      if(entry.job)return entry.job;
+    }
+    if(this.entries.size>=16)this.entries.delete(this.entries.keys().next().value);
+    const next={frame};
+    next.job=this.fetchBytes(frame,url,1000000,10000).catch(error=>{
+      if(this.entries.get(url)===next)this.entries.delete(url);
+      throw error;
+    });
+    this.entries.set(url,next);
+    return next.job;
+  }
+}

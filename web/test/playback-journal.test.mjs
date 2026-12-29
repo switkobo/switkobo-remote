@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import os from 'node:os';
 import vm from 'node:vm';import {PlaybackJournal} from '../playback-journal.mjs';import {MovieSource,browserBytes} from '../cast-source.mjs';
 test('browser read failures preserve partial-transfer evidence without response text or URLs',async()=>{
- const frame={evaluate:async(fn,args)=>vm.runInNewContext('('+fn.toString()+')',{AbortController,setTimeout,clearTimeout,fetch:async()=>{let reads=0;return {ok:true,status:200,headers:{get:()=>8192},body:{getReader:()=>({read:async()=>{if(!reads++)return {done:false,value:new Uint8Array(4096)};throw Error('private signed URL and response text');}})}};}})(args)};
+ const frame={evaluate:async(fn,args)=>vm.runInNewContext('('+fn.toString()+')',{AbortController,setTimeout,clearTimeout,fetch:async()=>{let reads=0;return {ok:true,status:200,headers:{get:name=>name==='content-length'?'8192':null},body:{getReader:()=>({read:async()=>{if(!reads++)return {done:false,value:new Uint8Array(4096)};throw Error('private signed URL and response text');}})}};}})(args)};
  await assert.rejects(browserBytes(frame,'https://private.example/?token=secret'),error=>{assert.equal(error.sourceKind,'network');assert.equal(error.sourceResponseStatus,200);assert.equal(error.sourceBytesRead,4096);assert.equal(error.sourceExpectedBytes,8192);assert.doesNotMatch(error.message,/private|secret|signed/);return true;});
 });
 test('oversized media responses fail once rather than being retried as transient network errors',async()=>{

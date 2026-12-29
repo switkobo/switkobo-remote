@@ -22,4 +22,14 @@ Pairing and playback were tested on a Samsung Q65B. A user also confirmed standb
 
 API keys, pairing details, private connection links, certificates used by the helper, and viewing history stay in local configuration or device storage. Supply your own credentials where an optional integration requires them; do not commit those files.
 
+### Automatic playback
+
+Play using defaults to Automatic. For catalog titles and history, the server requests the same title and episode from ShuttleTV, Movy and Cinejoy. Aether, SweetFox and CineLite remain available for manual selection before and during playback. This shares the title or episode lookup with multiple providers. To use a single playback provider, choose one under Play using before pressing Play. Search in controls the catalog separately. Local video uploads stay out of the race.
+
+The first source to validate and buffer video at the requested position wins. The requested quality is a preference and availability varies by provider. The server keeps at most one alternative during startup and releases it once the TV confirms playback. It does not switch providers mid-episode.
+
+For Automatic playback at 720p, sources with a lower rendition can step down to 480p or 360p when downloads stall. The server aims to keep about a minute of video ready within its memory budget. After a minute of healthy buffering it tests 720p again. The Samsung player reopens the stream at a nearby segment boundary, which may briefly pause or repeat a few seconds of playback. Select a fixed quality in the player to disable adaptive switching. Auto is available only for compatible streams. Successful startup timings influence launch order until the server restarts.
+
+For troubleshooting, the authenticated cast state includes per-provider discovery and ready times in milliseconds under `servers`. These timings include provider lookup. Confirm actual playback with the TV state and advancing playback position. Run `node --test test/provider-fallback.test.mjs` from the web directory to exercise the race without starting a real video.
+
 [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](web/THIRD_PARTY.md)

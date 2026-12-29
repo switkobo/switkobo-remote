@@ -1,10 +1,10 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {MissingPlaylist,movieURL,publicIP,publicGuard,parsePlaylist,vttToSrt} from '../cast-source.mjs';
+import {movieURL,publicIP,publicGuard,parsePlaylist,vttToSrt} from '../cast-source.mjs';
 import {CastManager,TVPlayer,seconds,xmlEscape} from '../cast.mjs';
 import {Store,createHelper} from '../server.mjs';import {mkdtempSync,rmSync} from 'node:fs';import os from 'node:os';import path from 'node:path';
 const playlist='#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:6,\n1.m4s\n#EXTINF:4,\n2.m4s\n#EXT-X-ENDLIST';
 test('video links preserve public pages and canonicalize supported site movie pages',()=>{
- assert.equal(movieURL('https://movy.sx/movie/157336?anything=yes#x'),'https://www.movy.sx/movie/157336?play=true');assert.equal(movieURL('https://cinejoy.pk/movie/157336-interstellar-2014'),'https://cinejoy.pk/watch/movie/157336');assert.equal(movieURL('https://videos.example/watch/1?lang=en#x'),'https://videos.example/watch/1?lang=en');assert.equal(movieURL('https://test-streams.mux.dev/sample.m3u8'),'https://test-streams.mux.dev/sample.m3u8');
+ assert.equal(movieURL('https://movy.sx/movie/157336?anything=yes#x'),'https://www.movy.sc/movie/157336?play=true');assert.equal(movieURL('https://cinejoy.pk/movie/157336-interstellar-2014'),'https://cinejoy.pk/watch/movie/157336');assert.equal(movieURL('https://videos.example/watch/1?lang=en#x'),'https://videos.example/watch/1?lang=en');assert.equal(movieURL('https://test-streams.mux.dev/sample.m3u8'),'https://test-streams.mux.dev/sample.m3u8');
  for(const u of ['http://movy.sx/movie/1','https://cinejoy.pk/','https://router.local/movie/1','https://u:p@movy.sx/movie/1','https://movy.sx:123/movie/1','https://127.0.0.1/movie/1','https://movy.sx/','https://movy.sx/tv/1','not a URL'])assert.throws(()=>movieURL(u));
 });
 test('browser requests deny private, mapped, reserved and mixed DNS destinations',async()=>{
@@ -29,31 +29,6 @@ function fixture(t,{opening}={}){
  const cast=new CastManager({store,addresses:['192.168.0.10'],adapter:()=> '192.168.0.10',sourceFactory:()=>source,relayFactory:()=>({ready:Promise.resolve(),close(){}}),playerFactory:()=>player});
  t.after(()=>cast.close());return {cast,store,source,player,get loaded(){return loaded;},get closed(){return closed;},actions,setState(s,p=0){transport=s;time=p;}};
 }
-
-test('catalog episodes try the other server when discovery returns no playlist',async t=>{
- const f=fixture(t),c=f.cast,calls=[];
- const url='https://www.movy.sx/tv/249522/2/1';
- let attempts=0;
- c.sourceFactory=()=>{
-  const first=attempts++===0;
-  return {...f.source,open:async(page,options)=>{calls.push({page,quality:options.quality});if(first)throw new MissingPlaylist();}};
- };
- c.start({url,quality:720,media:{id:'249522',type:'tv',title:'Beast Games'}});await c.job;
- assert.deepEqual(calls,[{page:url+'?play=true',quality:720},{page:'https://cinejoy.pk/watch/tv/249522/2/1',quality:720}]);
- assert.equal(f.closed,1);assert.equal(f.loaded,1);assert.equal(c.watch.provider,'cinejoy');
- assert.equal(c.snapshot().historyKey,'tv:249522:2:1');
- assert.ok(c.snapshot().diagnostics.events.some(e=>e.event==='alternate-server'));
-});
-
-test('pasted links and other catalog startup errors keep the selected server',async t=>{
- const f=fixture(t),c=f.cast,url='https://www.movy.sx/tv/249522/2/1';let attempts=0;
- c.sourceFactory=()=>{attempts++;return {...f.source,open:async()=>{throw new MissingPlaylist();}};};
- c.start({url,quality:720});await c.job;
- assert.equal(attempts,1);assert.equal(c.snapshot().state,'error');
- c.sourceFactory=()=>{attempts++;return {...f.source,open:async()=>{throw Error('Converter failed');}};};
- c.start({url,quality:720,media:{id:'249522',type:'tv',title:'Beast Games'}});await c.job;
- assert.equal(attempts,2);assert.equal(c.snapshot().state,'error');assert.equal(f.loaded,0);
-});
 
 test('quality changes warm a separate rendition, retain captions and pause state, and subsequent seeks use it',async t=>{
  const f=fixture(t),c=f.cast;f.source.quality=720;f.source.qualities=[480,720];let release,prepared,relaySources=[];
@@ -212,10 +187,10 @@ test('TV Stop is confirmed before the old relay is retired or a new URI is sent'
 });
 
 test('Movy, Cinejoy and Aether episode URLs preserve an explicit real episode selection',()=>{
- assert.equal(movieURL('https://www.movy.sx/tv/1396/1/2'),'https://www.movy.sx/tv/1396/1/2?play=true');
+ assert.equal(movieURL('https://www.movy.sc/tv/1396/1/2'),'https://www.movy.sc/tv/1396/1/2?play=true');
  assert.equal(movieURL('https://cinejoy.pk/watch/tv/1396/0/1'),'https://cinejoy.pk/watch/tv/1396/0/1');
  assert.equal(movieURL('https://aether.st/media/tmdb-tv-1396-breaking-bad/3572/62085'),'https://aether.st/media/tmdb-tv-1396-breaking-bad/3572/62085');
- for(const url of ['https://www.movy.sx/tv/1396','https://aether.st/','https://aether.st/media/tmdb-tv-1396-breaking-bad'])assert.throws(()=>movieURL(url));
+ for(const url of ['https://www.movy.sc/tv/1396','https://aether.st/','https://aether.st/media/tmdb-tv-1396-breaking-bad'])assert.throws(()=>movieURL(url));
 });
 
 test('subtitle metadata discovery accepts bounded public files and prioritizes English',async()=>{
@@ -258,13 +233,13 @@ test('Stop cancels a converter warming up and prevents a late load on the TV',as
 test('audio and video preparation overlap and speculative fetching never blocks cached playback',async()=>{
  const {MovieSource}=await import('../cast-source.mjs');const source=new MovieSource(),video={segments:[{start:0,url:'video-0'},{start:6,url:'video-1'},{start:12,url:'video-2'}]},audio={segments:[{start:0,url:'audio-0'}]};source.playlist=video;source.audioPlaylist=audio;
  const tracks=[],releases=[];source.bufferTrack=async playlist=>{tracks.push(playlist);await new Promise(r=>releases.push(r));};const buffering=source.buffer(0,2);assert.deepEqual(tracks,[video,audio]);for(const release of releases)release();await buffering;
- source.read=async url=>Buffer.from(url);let unblock;source.bufferTrack=()=>new Promise(r=>unblock=r);const stream=source.trackStream(video,0);assert.equal((await stream.next()).value.toString(),'video-0');assert.equal((await stream.next()).value.toString(),'video-1');await stream.return();unblock();await source.close();
+ let unblock;source.read=async url=>{if(url==='video-2')await new Promise(r=>unblock=r);return Buffer.from(url);};const stream=source.trackStream(video,0);assert.equal((await stream.next()).value.toString(),'video-0');assert.equal((await stream.next()).value.toString(),'video-1');await stream.return();unblock();await source.close();
 });
 
 test('resumed startup prepares the saved position and does not wait for optional subtitles', {timeout:1500},async t=>{
  const f=fixture(t),c=f.cast;let release,options;f.source.subtitles=[];f.source.subtitleStatus='loading';f.source.subtitlesReady=new Promise(r=>release=r);f.source.open=async(_url,o)=>{options=o;};
  c.library={entries:new Map([['movie:1',{position:49,completed:false}]]),begin(){},record(){}};
- c.start({url:'https://movy.sx/movie/1',media:{id:'1',type:'movie',source:'movy',title:'Test movie'}});await c.job;
+ c.start({manual:true,url:'https://movy.sx/movie/1',media:{id:'1',type:'movie',source:'movy',title:'Test movie'}});await c.job;
  assert.equal(options.position,49);assert.equal(c.data.position,48);assert.equal(f.loaded,1);assert.equal(c.data.subtitleStatus,'loading');
  f.source.subtitles=[{id:'0',label:'English',text:'WEBVTT\n\n00:00:50.000 --> 00:00:52.000\nHello\n'}];f.source.subtitleStatus='ready';release();options.onSubtitles();assert.equal(c.data.subtitles[0].label,'English');assert.equal(f.loaded,1,'Late captions must not restart playback');
  f.setState('PLAYING',1);await c.refresh();const diagnostics=c.snapshot().diagnostics;assert.equal(diagnostics.transitions[0].kind,'start');assert.ok(diagnostics.transitions[0].confirmedMs>=0);
@@ -295,4 +270,20 @@ test('background subtitle discovery preserves imported IDs and discards late res
  const {MovieSource}=await import('../cast-source.mjs');let release;const frame={locator:()=>({evaluateAll:async()=>[{url:'https://fixture.example/en.vtt',lang:'en',label:'English'}]}),evaluate:async()=>new Promise(r=>release=()=>r(Buffer.from('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n').toString('base64')))};
  const source=new MovieSource();source.page={frames:()=>[frame]};source.subtitles=[{id:'ext-stable',label:'Imported',text:'private cue'}];const loading=source.discoverSubtitles(new Map(),new Set());await new Promise(r=>setImmediate(r));release();await loading;assert.deepEqual(source.subtitles.map(t=>t.id),['0','ext-stable']);assert.equal(source.subtitleStatus,'ready');
  const late=source.discoverSubtitles(new Map(),new Set());await new Promise(r=>setImmediate(r));await source.close();release();await late;assert.deepEqual(source.subtitles.map(t=>t.id),['0','ext-stable']);
+});
+
+test('a stop before replacement keeps the relay alive until Samsung acknowledges',async t=>{
+ const {cast,player}=fixture(t);cast.start({url:'https://movy.sc/movie/1'});await cast.job;
+ const order=[];let release;
+ player.stopTransport=async()=>{order.push('stop');await new Promise(resolve=>{release=resolve});order.push('stopped')};
+ cast.warmRelay.close=()=>order.push('close');
+ const first=cast.close(),second=cast.close();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(order,['stop']);assert.ok(cast.token);assert.equal(cast.abort.signal.aborted,false);
+ release();await Promise.all([first,second]);assert.deepEqual(order,['stop','stopped','close']);
+ assert.equal(cast.token,null);assert.equal(cast.abort.signal.aborted,true);
+});
+test('replacement never stops a different receiver URI',async t=>{
+ const {cast,player,actions}=fixture(t);cast.start({url:'https://movy.sc/movie/1'});await cast.job;
+ player.status=async()=>({uri:'different',transport:'PLAYING'});await cast.close();
+ assert.deepEqual(actions,[]);
 });

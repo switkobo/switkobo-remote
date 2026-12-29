@@ -90,9 +90,10 @@ function presentScreen(element,key){
   window.settleMovieTabs?.();settleContentTransition();activeMotion.get(element)?.cancel();
   if(element.id!=='sheet-body'){animateUI(element,[{opacity:.25},{opacity:1}],motionTokens.content,{id:'content-change'});return;}
   const surface=sheetContentSurface(),direction=screenDepth(key)<screenDepth(previous)?-1:1;
+  const fadeOnly=sheetKind==='cast'||hasTextEntry(surface);
   animateUI($('#sheet-title'),[{opacity:.35},{opacity:1}],180,{id:'content-title'});
   if(hasTextEntry(surface))activeMotion.get(sheetPanel)?.cancel();
-  const incoming=animateUI(surface,[{opacity:0,transform:hasTextEntry(surface)?'none':'translateX('+(direction*24)+'px)'},{opacity:1,transform:'none'}],motionTokens.content,{id:'content-change'});
+  const incoming=animateUI(surface,[{opacity:0,transform:fadeOnly?'none':'translateX('+(direction*24)+'px)'},{opacity:1,transform:'none'}],motionTokens.content,{id:'content-change'});
   if(!incoming)return;
   let ghost=null,outgoing=null;
   if(prepared?.key===key){
@@ -101,7 +102,7 @@ function presentScreen(element,key){
     // Keep the outgoing image outside the scroller. Restoring the destination's
     // scroll position or hiding its tabs must not move the image being faded.
     ghost.style.cssText='position:absolute;left:'+(bounds.left-panelBounds.left-sheetPanel.clientLeft)+'px;top:'+(bounds.top-panelBounds.top-sheetPanel.clientTop)+'px;width:'+bounds.width+'px;height:'+bounds.height+'px;';ghost.append(prepared.copy);sheetPanel.append(ghost);
-    outgoing=animateUI(ghost,[{opacity:1,transform:'none'},{opacity:0,transform:'translateX('+(-direction*16)+'px)'}],120,{id:'content-exit'});
+    outgoing=animateUI(ghost,[{opacity:1,transform:'none'},{opacity:0,transform:fadeOnly?'none':'translateX('+(-direction*16)+'px)'}],120,{id:'content-exit'});
   }
   const transition={ghost,animations:[incoming,outgoing]};contentTransition=transition;
   Promise.all(transition.animations.map(a=>a?.finished.catch(()=>{}))).then(()=>{ghost?.remove();if(contentTransition===transition)contentTransition=null;});
@@ -221,7 +222,7 @@ document.addEventListener('click',event=>{
   tapFeedback();
 },true);
 
-const noticeTimings={info:2500,error:5000,exit:120},noticeStates=new Map();let lastPollError='';
+const noticeTimings={info:2500,error:5000,exit:120},noticeStates=new Map();
 function noticeState(element){if(!noticeStates.has(element))noticeStates.set(element,{token:0,timer:null,deadline:0,closing:false,message:'',error:false});return noticeStates.get(element);}
 function dismissNotice(element,immediate=false){
  const state=noticeState(element),token=++state.token;clearTimeout(state.timer);state.timer=null;state.deadline=0;state.closing=true;activeMotion.get(element)?.cancel();
@@ -243,12 +244,24 @@ for(const element of [$('#notice'),$('#sheet-notice')]){
  element.addEventListener('focusout',event=>{if(element.contains(event.relatedTarget))return;const state=noticeState(element);if(state.deadline&&!element.hidden){clearTimeout(state.timer);state.timer=setTimeout(()=>expireNotice(element),Math.max(0,state.deadline-Date.now()));}});
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const [element,state]of noticeStates)if(state.deadline&&Date.now()>=state.deadline)expireNotice(element);});
-function saveSnapshot(data){snapshot=data;helperOnline=true;lastPollError='';render();}
-async function request(path,data){
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),path.startsWith('catalog/')||path.startsWith('subtitles/')?55000:path.startsWith('youtube/')?35000:path==='launch'?20000:10000);
+let retryOnReturn=true,fastPollUntil=0,fastPollTimer;
+function saveSnapshot(data){
+  snapshot=data;helperOnline=true;render();
+  clearTimeout(fastPollTimer);
+  if(data.state==='connected'){fastPollUntil=0;retryOnReturn=true;}
+  else if(Date.now()<fastPollUntil&&['connecting','reconnecting'].includes(data.state)){
+    fastPollTimer=setTimeout(poll,400);
+  }
+}
+const reconnectText='Reconnecting…';
+const retryHelp='Retrying automatically. After a restart, the server may take a few minutes.';
+async function request(path,data,controller=new AbortController()){
+  const statusRequest=path==='state'||path==='retry';
+  const timer=setTimeout(()=>controller.abort(),statusRequest?3000:path.startsWith('catalog/')||path.startsWith('subtitles/')?55000:path.startsWith('youtube/')?35000:path==='launch'?20000:10000);
   try{
     const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+access,...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store'});
-    let result;try{result=await response.json();}catch{throw new Error('The helper returned an unreadable response. Restart it on your PC.');}
+    let result;try{result=await response.json();}catch{throw new Error('The remote server returned an unreadable response.');}
+    if(statusRequest&&polling!==controller)return;
     if(!response.ok){
       if(response.status===401){helperOnline=false;access='';storage.remove('remote-access');if(sheet.open)sheet.close();render();}
       throw new Error(result.error||'The request could not be completed.');
@@ -257,7 +270,8 @@ async function request(path,data){
   }catch(error){
     if(error.name==='AbortError'&&path.startsWith('catalog/'))throw new Error('Movie search took too long. Try again, or use a video link.');
     if(error.name==='AbortError'&&path.startsWith('youtube/'))throw new Error('YouTube took too long. Check the TV before trying again.');
-    if(error.name==='AbortError'||error instanceof TypeError){helperOnline=false;render();throw new Error('Cannot reach your PC. Keep it awake, run Start Remote, and connect this phone to the same Wi-Fi.');}
+    if(statusRequest)throw error;
+    if(error.name==='AbortError'||error instanceof TypeError){helperOnline=false;render();throw new Error('Connection interrupted. Check the TV before trying again.');}
     throw error;
   }finally{clearTimeout(timer);}
 }
@@ -265,16 +279,32 @@ async function action(path,data={},button=null,success=''){
   if(button?.dataset.busy==='true')return false;
   if(button){button.dataset.busy='true';button.classList.add('pending');button.disabled=true;}
   inFlight++;
-  try{const result=await request(path,data);saveSnapshot(result);if(path==='launch'&&result.launchResult?.message)notify(result.launchResult.message);else if(success)notify(success);return true;}
+  try{const result=await request(path,data);if(path==='wake'||path==='connect')fastPollUntil=Date.now()+16000;saveSnapshot(result);if(path==='launch'&&result.launchResult?.message)notify(result.launchResult.message);else if(success)notify(success);return true;}
   catch(error){notify(error.message,{error:true});return false;}
   finally{inFlight--;if(button){delete button.dataset.busy;button.classList.remove('pending');button.disabled=false;}render();}
 }
 async function poll(){
   if(polling||!access||document.hidden||inFlight)return;
-  polling=true;
-  try{saveSnapshot(await request('state'));}
-  catch(error){if(access&&lastPollError!==error.message){lastPollError=error.message;notify(error.message,{error:true});}}
-  finally{polling=false;}
+  const controller=polling=new AbortController();
+  try{
+    let state=await request('state',undefined,controller);
+    if(polling!==controller||!access||inFlight||document.hidden)return;
+    if(retryOnReturn&&state.paired&&state.autoReconnect!==false&&['reconnecting','connecting'].includes(state.state)){
+      retryOnReturn=false;
+      fastPollUntil=Date.now()+16000;
+      state=await request('retry',{},controller);
+    }
+    if(polling===controller&&access&&!inFlight)saveSnapshot(state);
+  }catch{
+    if(polling!==controller||!access||inFlight)return;
+    if(helperOnline){helperOnline=false;render();}
+  }finally{if(polling===controller)polling=false;}
+}
+function resumePolling(){
+  if(document.hidden||accessSubmitting)return;
+  retryOnReturn=true;
+  if(polling){polling.abort();polling=false;}
+  void poll();
 }
 function tvEnabled(){return helperOnline&&snapshot?.state==='connected';}
 function render(){
@@ -290,20 +320,20 @@ function render(){
   $('#page-title').textContent=view==='settings'&&access?'Settings':'TV Remote';
   const profile=snapshot?.profile;
   $('#welcome').hidden=Boolean(profile);$('#configured').hidden=!profile;
-  const waitingForPC=Boolean(access)&&!helperOnline&&!snapshot;
-  $('#welcome h2').textContent=waitingForPC?'Waiting for your PC':'Connect your Samsung TV';
-  $('#welcome p:not(.help)').textContent=waitingForPC?'Open Start Remote on your PC and connect to the same home Wi-Fi.':'Control your Samsung TV from this browser, through your Windows PC.';
-  $('#first-connect').hidden=waitingForPC;
+  const waiting=Boolean(access)&&!helperOnline&&!snapshot;
+  $('#welcome h2').textContent=waiting?reconnectText:'Connect your Samsung TV';
+  $('#welcome p:not(.help)').textContent=waiting?retryHelp:'Control your Samsung TV from this browser.';
+  $('#first-connect').hidden=waiting;
   $('#first-connect').disabled=!helperOnline;
-  $('#welcome .help').textContent=waitingForPC?'The app can open offline, but TV control needs the PC helper.':'Keep your PC and TV on the same network. You’ll approve the first connection on your TV.';
+  $('#welcome .help').textContent=waiting?'Stay on the same Wi-Fi as your remote server.':'Keep the TV and server on the same network. You’ll approve the first connection on your TV.';
   if(profile){$('#tv-name').textContent=profile.name;$('#settings-tv-name').textContent=profile.name;}
   else{$('#settings-tv-name').textContent='Connect a TV';}
   const connected=tvEnabled(),connecting=helperOnline&&snapshot?.state==='connecting',retrying=helperOnline&&snapshot?.state==='reconnecting';
-  const connectionText=!helperOnline?'PC not reachable':connected?'Connected on your network':connecting?(snapshot?.paired?'Reconnecting…':'Waiting for TV permission'):retrying?'Waiting for TV':snapshot?.state==='failed'?'Connection needs attention':'Not connected';
+  const connectionText=!helperOnline?reconnectText:connected?'Connected on your network':connecting?(snapshot?.paired?'Reconnecting…':'Waiting for TV permission'):retrying?'Waiting for TV':snapshot?.state==='failed'?'Connection needs attention':'Not connected';
   if($('#connection-label').textContent!==connectionText){$('#connection-label').textContent=connectionText;animateUI($('.connection'),[{opacity:.35},{opacity:1}],180);}
   $('#status-icon').src='/icons/'+(connected?'wifi':'wifi-off')+'.svg';
   $('#connection-message').hidden=connected;
-  $('#connection-message').textContent=!helperOnline?'Keep the PC awake and the helper running.':snapshot?.message||'';
+  $('#connection-message').textContent=!helperOnline?retryHelp:snapshot?.message||'';
   $('#wake').hidden=connected||connecting||!profile?.mac;
   $('#wake').disabled=!helperOnline||$('#wake').dataset.busy==='true';
   $('#power').disabled=!helperOnline||!profile||$('#power').dataset.busy==='true';
@@ -332,7 +362,7 @@ function showView(next,{animate=true}={}){const changed=view!==next;activeMotion
 function openSheet(kind,title,html){
   if(sheet.open)return;
   dismissNotice($('#notice'),true);dismissNotice($('#sheet-notice'),true);
-  sheetKind=kind;sheet.dataset.kind=kind;returnFocus=lastTrigger||document.activeElement;
+  sheetKind=kind;sheet.dataset.kind=kind;$('#close-sheet img').src=kind==='cast'?'/icons/cinema-x.svg':'/icons/x.svg';returnFocus=lastTrigger||document.activeElement;
   $('#sheet-title').textContent=title;$('#sheet-body').innerHTML=html;delete $('#sheet-body').dataset.motionScreen;
   $('#sheet-notice').hidden=true;$('#discard-prompt').hidden=true;
   sheet.showModal();sheet.scrollTop=0;$('#sheet-body').scrollTop=0;document.body.style.overflow='hidden';
@@ -432,8 +462,8 @@ $('#access-form').onsubmit=async event=>{
     await poll();
     if(helperOnline&&access){
       storage.set('remote-access',access);$('#access-input').value='';showView('remote');
-    }else{
-      access='';storage.remove('remote-access');render();
+    }else if(access){
+      storage.set('remote-access',access);showView('remote');render();
     }
   }finally{
     accessSubmitting=false;button.disabled=false;button.textContent='Connect';
@@ -486,7 +516,7 @@ function connectionContent(title,html,kind='connection',depth=1){
   discoveryVersion++;
   const motionKey='connection:'+kind+':'+depth+':'+title;
   window.remoteMotion.prepare($('#sheet-body'),motionKey);
-  sheetKind=kind;sheet.dataset.kind=kind;
+  sheetKind=kind;sheet.dataset.kind=kind;$('#close-sheet img').src=kind==='cast'?'/icons/cinema-x.svg':'/icons/x.svg';
   $('#sheet-title').textContent=title;$('#sheet-body').innerHTML=html;
   $('#sheet-notice').hidden=true;$('#discard-prompt').hidden=true;
   originalForm=formValue();$('#sheet-body').scrollTop=0;
@@ -571,8 +601,8 @@ function showPairing(){
 function updatePairing(){
   if(!sheet.open||sheetKind!=='connection'||!$('#pairing-title')||!connectionFlow)return;
   const connected=tvEnabled(),waiting=helperOnline&&['connecting','reconnecting'].includes(snapshot?.state);
-  $('#pairing-title').textContent=connected?'You’re connected':!helperOnline?'PC not reachable':waiting?(snapshot?.paired?'Connecting to your TV':'Check your TV'):connectionFlow.cancelled?'Connection paused':'Couldn’t connect';
-  $('#pairing-copy').textContent=connected?connectionFlow.profile.name:!helperOnline?'Keep your PC awake with Start Remote running.':waiting?(snapshot?.paired?'Using your saved pairing. This may take a moment.':'Select Allow for TV Remote if the permission message appears.'):connectionFlow.cancelled?'Connect again whenever you’re ready.':snapshot?.message||'Turn your TV on and try again.';
+  $('#pairing-title').textContent=connected?'You’re connected':!helperOnline?reconnectText:waiting?(snapshot?.paired?'Connecting to your TV':'Check your TV'):connectionFlow.cancelled?'Connection paused':'Couldn’t connect';
+  $('#pairing-copy').textContent=connected?connectionFlow.profile.name:!helperOnline?retryHelp:waiting?(snapshot?.paired?'Using your saved pairing. This may take a moment.':'Select Allow for TV Remote if the permission message appears.'):connectionFlow.cancelled?'Connect again whenever you’re ready.':snapshot?.message||'Turn your TV on and try again.';
   $('#pairing-help').textContent=connected?'Your connection is saved for next time.':waiting&&!snapshot?.paired?'Using a USB keyboard? Use the arrow keys to select Allow, then press Enter.':'';
   const button=$('#pairing-primary');
   button.textContent=connected?'Open remote':waiting?'Cancel connection':'Try again';
@@ -754,8 +784,9 @@ $('#quick-apps').onclick=event=>{
   const app=quickApps().find(app=>app.appID===button.dataset.app);
   if(app)action('launch',{name:app.name,appID:app.appID,deepLink:app.deepLink},button,'Launch request sent. If the app does not open, choose it from TV Home.');
 };
-window.addEventListener('online',poll);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+window.addEventListener('online',resumePolling);
+window.addEventListener('pageshow',event=>{if(event.persisted)resumePolling();});
+document.addEventListener('visibilitychange',resumePolling);
 render();poll();setInterval(poll,1500);
 
 // Safari may still double-tap zoom between disabled/enabled button states.

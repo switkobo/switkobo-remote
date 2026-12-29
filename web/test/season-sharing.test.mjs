@@ -1,0 +1,22 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {MovieCatalog,catalogRef} from '../catalog.mjs';
+test('a named season reuses only matching series and season metadata, without switching providers',async()=>{
+ const c=new MovieCatalog(),ref=catalogRef('249522',{source:'cinejoy',type:'tv'});
+ const item={...ref,title:'Beast Games',seasons:[{number:3,id:'558017',name:'World Champions'}]};
+ c.items.set(ref.key,item);
+ const rows=[{number:1,id:'8138146',title:'First episode'}];
+ c.seasonData.set('cinejoy-tv-249522:3',[]);
+ c.seasonData.set('cinelite-tv-249522:2',rows);
+ c.seasonData.set('aether-tv-249523:3',rows);
+ assert.equal(c.sharedEpisodes(item,3),undefined);
+ c.seasonData.set('aether-tv-249522:3',rows);
+ c.metadata.set('aether-tv-249522',{seasons:[{number:3,id:'1'}]});
+ assert.equal(c.sharedEpisodes(item,3),undefined);
+ c.metadata.set('aether-tv-249522',{seasons:item.seasons});
+ c.session=()=>{throw Error('Unexpected browser load')};
+ const result=await c.episodes(ref.id,3,ref);
+ assert.deepEqual(result,{season:3,episodes:rows});
+ assert.equal(c.item(ref.id,ref).source,'cinejoy');
+ await c.close();
+});

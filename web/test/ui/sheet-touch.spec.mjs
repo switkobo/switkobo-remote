@@ -11,9 +11,9 @@ test('keyboard viewport changes keep visible link-form and player controls align
   window.__resizeKeyboard=(nextHeight,nextTop=0)=>{height=nextHeight;top=nextTop;vv.dispatchEvent(new Event('resize'));vv.dispatchEvent(new Event('scroll'));};
  });
  await page.reload();await expect(page.locator('#connection-label')).toHaveText('Connected on your network');
- await page.locator('#play-on-tv').click();await page.locator('#catalog-paste').click();await page.getByLabel('Video link',{exact:true}).fill('https://cinejoy.pk/movie/157336');
+ await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();
  await page.evaluate(()=>window.__resizeKeyboard(360,24));await expect(page.locator('#sheet')).toHaveCSS('transform','none');
- await page.locator('#cast-start').scrollIntoViewIfNeeded();await tapCenter(page,'#cast-start');
+ await page.locator('#movie-play').scrollIntoViewIfNeeded();await tapCenter(page,'#movie-play');
  await page.evaluate(()=>window.__resizeKeyboard(innerHeight));await expect(page.locator('#cast-title')).toHaveText('Interstellar');await expect(page.locator('#cast-toggle')).toBeEnabled();
  await tapCenter(page,'#cast-toggle');await expect(page.locator('#cast-status')).toHaveText('Paused');
  const controls=await(await request.get('/__test/commands')).json();expect(controls).toEqual([{cast:'pause'}]);

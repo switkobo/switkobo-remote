@@ -46,7 +46,11 @@ explains where to find the code on different app versions.
 
 ## Play on TV
 
-Run **Setup Playback.cmd** on the PC to install the optional playback browser. Open **Play on TV** in the remote to search supported catalogs or use a compatible video link. Keep the PC awake until playback finishes. Only play media you’re authorized to access.
+Open **Play on TV** to search supported catalogs or paste a compatible HTTPS video page. Only play media you’re authorized to access.
+
+**Pixel host.** Keep the Pixel on the TV’s Wi-Fi. The PC can be off. The Termux runtime needs FFmpeg on PATH, Chromium in the Termux prefix, and the matching Playwright and playwright-core packages in ~/pixel-tv/node_modules. The Windows deployment keeps these dependencies on the phone. It only updates the app. Use 480p first. Subtitles rendered into the video require extra CPU.
+
+**Windows host.** Run **Setup Playback.cmd** to install the optional browser. Keep this host awake during playback.
 
 - **Now playing** includes pause, resume, seeking, available quality options, and subtitle controls. Starting playback or changing streams can take time while the helper buffers. Available resolutions depend on the source.
 - **History** and **Continue watching** use checkpoints stored by the helper. The remote can resume a saved title once its source is available. History is shared by phones using the same helper.

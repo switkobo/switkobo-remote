@@ -21,6 +21,9 @@ web/playwright-report/
 .env
 .env.*
 !.env.example
+
+/Pixel-Remote-Private.png
+
 android/.gradle/
 android/.kotlin/
 android/.idea/

@@ -72,7 +72,7 @@ test('search metadata includes a bounded description and cached results retain i
 });
 
 
-test('discovery hero action links retain the actual title instead of the Play label',()=>{const rows=catalogItems([{url:'https://www.movy.sx/movie/1',text:'Play\nA real movie'}],'movy');assert.equal(rows[0].title,'A real movie');});
+test('discovery hero action links retain the actual title instead of the Play label',()=>{const rows=catalogItems([{url:'https://www.movy.sc/movie/1',text:'Play\nA real movie'}],'movy');assert.equal(rows[0].title,'A real movie');});
 
 
 test('TMDB ratings remain bounded, require real votes and survive cached public results',async()=>{

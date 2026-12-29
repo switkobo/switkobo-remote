@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="TV Remote">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="application-name" content="TV Remote">
-<meta name="app-build" content="92b6670e8338">
+<meta name="app-build" content="e844fdfca37c">
 <title>TV Remote</title>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="apple-touch-icon" sizes="180x180" href="/app-icons/tv-remote-apple-180.png">
@@ -65,7 +65,7 @@
           <button class="key" data-key="GUIDE">Guide</button>
         </fieldset>
         <div id="quick-apps" class="quick-apps" aria-label="App shortcuts"></div>
-        <button id="play-on-tv" class="cast-entry"><img src="/icons/tv.svg" alt=""><span><strong id="cast-entry-title">Play on TV</strong><small id="cast-entry-status">Find a movie to watch</small></span><img src="/icons/chevron-right.svg" alt=""></button>
+        <button id="play-on-tv" class="cast-entry"><img src="/icons/cinema-cast.svg" alt=""><span><strong id="cast-entry-title">Play on TV</strong><small id="cast-entry-status">Find a movie to watch</small></span><img src="/icons/cinema-chevron-right.svg" alt=""></button>
       </div>
       <div class="controls">
         <div class="primary-navigation">
@@ -130,7 +130,7 @@
   <div id="movie-library-nav" hidden></div>
   <div id="sheet-body"></div>
   <footer id="subtitle-action-footer" class="subtitle-action-footer" hidden></footer>
-  <footer id="movie-browse-footer" class="catalog-search-footer"><button id="catalog-paste" class="catalog-back" type="button">Use a video link</button><small>Data via TMDB</small></footer>
+  <footer id="movie-browse-footer" class="catalog-search-footer"><div id="file-confirm" hidden><strong></strong><small>MP4 or MOV up to 2 GB. Keep this screen open while sending to the Pixel.</small><button id="send-video" class="primary wide" type="button">Play on TV</button></div><p id="transfer-note" role="status" hidden></p><input id="device-file" type="file" accept="video/mp4,video/quicktime,.mov,.mp4,.m4v" hidden><button id="choose-video" type="button"><img src="/icons/cinema-upload.svg" alt=""><span>Choose video</span></button><small>Data via TMDB</small></footer>
  </div>
 </dialog>
 <noscript>This remote needs JavaScript to communicate with the helper on your PC.</noscript>

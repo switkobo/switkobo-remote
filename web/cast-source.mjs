@@ -1,22 +1,90 @@
+import {playbackBrowser} from './playback-browser.mjs';
 import {gunzipSync} from 'node:zlib';
 import {lookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
 import {RemoteError} from './protocol.mjs';
 
-export class MissingPlaylist extends RemoteError {
-  constructor(){super('The video page opened but did not return a playable stream. Try another server.',502);}
+export function providerRoute(u){
+ let source,id,s,e;
+ if(u.hostname==='dulo.foo'||u.hostname==='4movie.in'){
+  source=u.hostname==='dulo.foo'?'dulo':'fourmovie';
+  const path=source==='dulo'?/^\/watch\/movie\/([1-9]\d{0,9})$/:/^\/movie\/([1-9]\d{0,9})$/;
+  if(!u.search&&!u.hash)id=u.pathname.match(path)?.[1];
+ }else if(u.hostname==='shuttletv.pk'){
+  source='shuttletv';
+  const m=(u.pathname+u.search).match(/^\/watch\/([1-9]\d{0,9})(?:\?s=(\d{1,3})&e=([1-9]\d{0,3}))?$/);
+  if(m&&!u.hash)[,id,s,e]=m;
+ }else if(u.hostname==='cinelite.st'){
+  source='cinelite';
+  const m=u.pathname.match(/^\/watch\/([1-9]\d{0,9})(?:\/(\d{1,3})\/([1-9]\d{0,3}))?$/);
+  if(m&&!u.hash&&!u.search)[,id,s,e]=m;
+ }else if(u.hostname==='sweetfox.st'){
+  source='sweetfox';
+  const m=u.hash.match(/^#title\/(?:movie\/([1-9]\d{0,9})|tv\/([1-9]\d{0,9})\?s=(\d{1,3})&e=([1-9]\d{0,3}))$/);
+  if(m&&u.pathname==='/'&&!u.search){id=m[1]||m[2];s=m[3];e=m[4];}
+ }else return null;
+ if(!id)throw new RemoteError('Choose a movie or a specific episode on this server.');
+ return {source,match:[null,s?'tv':'movie',id,s,e]};
 }
-
+// SweetFox uses custom season names. Open the same numbered watch route
+// as its episode cards while keeping saved catalog links unchanged.
+export function playbackPage(url){
+ const route=providerRoute(new URL(url));
+ if(route?.source==='shuttletv'){
+  // Same public player as ShuttleTV, without the surrounding catalog page.
+  // Keep the original URL for watch history and the normal-page fallback.
+  const [,type,id,season,episode]=route.match;
+  return 'https://cinesrc.st/embed/'+type+'/'+id+(type==='tv'?'?s='+season+'&e='+episode:'');
+ }
+ if(route?.source!=='sweetfox')return url;
+ const [,type,id,season,episode]=route.match;
+ return 'https://sweetfox.st/#watch/'+type+'/'+id+'?s='+(season??1)+'&e='+(episode??1);
+}
+async function openMoviePlayer(page,source,candidates){
+ try{
+  if(source==='fourmovie'){
+   const play=page.getByRole('button',{name:'Play',exact:true}).first();
+   const menu=page.locator('button.theaterTwinSeg').first();
+   await play.waitFor({timeout:15000});
+   // Server-rendered Play may appear just before the app is interactive.
+   for(let attempt=0;attempt<3;attempt++){
+    if(await menu.isVisible())return;
+    if(await play.isVisible())await play.press('Enter',{timeout:2000}).catch(()=>{});
+    if(await menu.waitFor({timeout:attempt===2?12000:1800}).then(()=>true,()=>false))return;
+   }
+   throw Error('Player unavailable');
+  }
+  const trigger=page.getByRole('button',{name:/Change server/i}).first();
+  await trigger.waitFor({timeout:20000});
+  if(await page.getByRole('button',{name:/Playing from (Prime|Ember)/i}).first().isVisible())return;
+  const choice=name=>page.locator('button:visible').filter({hasText:name}).first();
+  const prime=choice(/\bPrime\b/i),ember=choice(/\bEmber\b/i);
+  for(let i=0;i<5;i++){
+   if(await prime.isVisible()||await ember.isVisible())break;
+   await trigger.press('Enter',{timeout:2100});
+   await choice(/\b(Prime|Ember)\b/i).waitFor({timeout:1400}).catch(()=>{});
+  }
+  const pick=await prime.isVisible()?prime:ember;
+  await pick.waitFor({timeout:4000});
+  // Discard playlists from the initial player before switching.
+  candidates.length=0;
+  await pick.press('Enter',{timeout:4000});
+  await page.waitForFunction(()=>document.querySelector('button[aria-label*="Change server"]')?.getAttribute('aria-label')?.match(/Playing from (Prime|Ember)/i),null,{timeout:6000});
+ }catch{
+  throw new RemoteError((source==='dulo'?'Dulo':'4movie')+' could not open a compatible movie player. Try another server.');
+ }
+}
 export function movieURL(value){
  let url;try{url=new URL(typeof value==='string'?value.trim():'');}catch{throw new RemoteError('Paste a complete HTTPS video page or video link.');}
  if(url.protocol!=='https:'||url.username||url.password||url.port||url.href.length>4096||url.hostname.startsWith('[')||!url.hostname.includes('.')||/\.(local|localhost|lan|internal)$/i.test(url.hostname)||(isIP(url.hostname)&&!publicIP(url.hostname)))throw new RemoteError('Use a public HTTPS video link. Local addresses and sign-in credentials are not accepted.');
- if(['movy.sx','www.movy.sx'].includes(url.hostname)){
-  if(!/^\/(?:movie\/[1-9]\d{0,9}|tv\/[1-9]\d{0,9}\/\d{1,3}\/[1-9]\d{0,3})\/?$/.test(url.pathname))throw new RemoteError('Open a movie or choose an episode and copy its page link.');
-  return 'https://www.movy.sx'+url.pathname.replace(/\/$/,'')+'?play=true';
+ if(providerRoute(url))return url.href;
+ if(['movy.sx','www.movy.sx','movy.sc','www.movy.sc'].includes(url.hostname)){
+  if(!/^\/(?:movie\/[1-9]\d{0,9}|tv\/[1-9]\d{0,9}\/\d{1,3}\/[1-9]\d{0,3})\/?$/.test(url.pathname))throw new RemoteError('Open a movie or choose an episode on Movy and copy its page link.');
+  return 'https://www.movy.sc'+url.pathname.replace(/\/$/,'')+'?play=true';
  }
- if(['cinejoy.pk','www.cinejoy.pk'].includes(url.hostname)&&!/^\/(?:movie\/[1-9]\d*(?:-[^/]*)?|watch\/(?:movie\/[1-9]\d*|tv\/[1-9]\d*\/\d{1,3}\/[1-9]\d*))\/?$/.test(url.pathname))throw new RemoteError('Open a movie or episode and copy its page link, rather than the site’s home page.');
+ if(['cinejoy.pk','www.cinejoy.pk'].includes(url.hostname)&&!/^\/(?:movie\/[1-9]\d*(?:-[^/]*)?|watch\/(?:movie\/[1-9]\d*|tv\/[1-9]\d*\/\d{1,3}\/[1-9]\d*))\/?$/.test(url.pathname))throw new RemoteError('Open a movie or episode on Cinejoy and copy that page link, rather than its home page.');
  if(['cinejoy.pk','www.cinejoy.pk'].includes(url.hostname)){const movie=url.pathname.match(/^\/movie\/([1-9]\d*)/);if(movie)return 'https://cinejoy.pk/watch/movie/'+movie[1];}
- if(url.hostname==='aether.st'&&!/^\/media\/tmdb-(?:movie-[1-9]\d{0,9}(?:-[^/]+)?|tv-[1-9]\d{0,9}(?:-[^/]+)?\/[1-9]\d{0,9}\/[1-9]\d{0,9})\/?$/.test(url.pathname))throw new RemoteError('Open a movie or choose an episode and copy its page link.');
+ if(url.hostname==='aether.st'&&!/^\/media\/tmdb-(?:movie-[1-9]\d{0,9}(?:-[^/]+)?|tv-[1-9]\d{0,9}(?:-[^/]+)?\/[1-9]\d{0,9}\/[1-9]\d{0,9})\/?$/.test(url.pathname))throw new RemoteError('Open a movie or choose an episode on Aether and copy its page link.');
  url.hash='';return url.href;
 }
 export function publicIP(ip){
@@ -40,7 +108,7 @@ export function publicGuard(resolve=lookup){
 }
 export {parsePlaylist} from './cast-playlist.mjs';
 import {parsePlaylist,parseMaster,mediaAddress} from './cast-playlist.mjs';
-import {inspectManifests} from './cast-discovery.mjs';
+import {inspectManifests,ManifestReads} from './cast-discovery.mjs';
 export function vttToSrt(text,offset=0,delay=0){
   if(typeof text!=='string'||text.length>2000000)throw new RemoteError('The subtitle file is too large.');
   const stamp=s=>s.split(':').reduce((n,v)=>n*60+Number(v.replace(',','.')),0);
@@ -60,13 +128,67 @@ export function vttToSrt(text,offset=0,delay=0){
 export async function browserBytes(frame,url,limit=16000000,timeout=30000){
   let value;
   try{value=await frame.evaluate(async({url,limit,timeout})=>{
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);let size=0,status=null,expected=null;
-    try{const r=await fetch(url,{signal:controller.signal});status=r.status;expected=Number(r.headers.get('content-length'))||null;if(!r.ok)throw Error('http');if(expected>limit)throw Error('too-large');
-      const reader=r.body.getReader(),chunks=[];
-      while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>limit){await reader.cancel();throw Error('too-large');}chunks.push(value);}
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
+    const media=limit===16000000;
+    let stalled,part,size=0,status=null,expected=null,etag,canResume=false;
+    const chunks=[];
+    const progress=()=>{
+      clearTimeout(stalled);
+      if(media)stalled=setTimeout(()=>part.abort(),size?2200:5000);
+    };
+    try{
+      for(let n=0;n<6;n++){
+        controller.signal.throwIfAborted();
+        part=new AbortController();
+        const stop=()=>part.abort();
+        controller.signal.addEventListener('abort',stop,{once:true});
+        progress();
+        const offset=canResume?size:0;
+        try{
+          const headers=n?{Range:'bytes='+offset+'-'}:{};
+          const r=await fetch(url,{signal:part.signal,headers});
+          status=r.status;
+          if(!r.ok)throw Error('http');
+          const length=Number(r.headers.get('content-length'))||null;
+          const tag=r.headers.get('etag');
+          if(status===206){
+            const range=r.headers.get('content-range');
+            const match=range?.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
+            if(!n||!match||+match[1]!==offset||+match[2]+1!==+match[3]||
+               (expected&&+match[3]!==expected)||(offset&&tag!==etag))throw Error('mismatched range');
+            expected=+match[3];
+          }else{
+            chunks.length=0;size=0;
+            expected=r.headers.get('content-encoding')?null:length;
+            etag=tag;
+          }
+          if(expected>limit||length>limit){await r.body?.cancel();throw Error('too-large');}
+          const reader=r.body.getReader();
+          while(true){
+            const {done,value}=await reader.read();if(done)break;
+            progress();size+=value.length;
+            if(size>limit){await reader.cancel();throw Error('too-large');}
+            chunks.push(value);
+          }
+          if(status===206&&expected!==size)throw Error('incomplete range');
+          break;
+        }catch(error){
+          if(!media||n===5||controller.signal.aborted||!part.signal.aborted||size<=offset||
+             (status!==200&&status!==206))throw error;
+          // Append only with a strong entity tag and exact range validation.
+          // Otherwise request the entire segment again, never splicing versions.
+          canResume=Boolean(expected&&size<expected&&etag?.startsWith('"'));
+          if(!canResume){
+            if(n)throw error;
+            size=0;chunks.length=0;expected=null;
+          }
+        }finally{
+          clearTimeout(stalled);controller.signal.removeEventListener('abort',stop);
+        }
+      }
       return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(new Blob(chunks));});
-    }catch(error){const kind=controller.signal.aborted?'timeout':error.message==='too-large'?'too-large':error.message==='http'?'http':'network';throw Error('Source read details '+JSON.stringify({kind,status,bytesRead:size,expectedBytes:expected}));}
-    finally{clearTimeout(timer);}
+    }catch(error){const kind=controller.signal.aborted||part?.signal.aborted?'timeout':error.message==='too-large'?'too-large':error.message==='http'?'http':'network';throw Error('Source read details '+JSON.stringify({kind,status,bytesRead:size,expectedBytes:expected}));}
+    finally{clearTimeout(timer);clearTimeout(stalled);}
   },{url,limit,timeout});}
   catch(error){let details;try{details=JSON.parse(error.message.match(/Source read details (\{[^\n]+\})/)[1]);}catch{details={kind:/closed|detached|context.*destroyed/i.test(error.message)?'frame-closed':'network'};}
     const failure=Error(details.kind==='http'?'Source HTTP '+details.status:'Source read '+details.kind);failure.sourceKind=details.kind;failure.sourceStatus=details.kind==='http'?details.status:null;failure.sourceResponseStatus=details.status;failure.sourceBytesRead=details.bytesRead;failure.sourceExpectedBytes=details.expectedBytes;throw failure;
@@ -74,11 +196,11 @@ export async function browserBytes(frame,url,limit=16000000,timeout=30000){
   return Buffer.from(value,'base64');
 }
 export async function chooseMovieQuality(page,height){
-  if(![480,720,1080].includes(height))throw new RemoteError('Choose a supported video quality.');
+  if(![360,480,720,1080].includes(height))throw new RemoteError('Choose a supported video quality.');
   await page.getByRole('button',{name:/^Quality/}).click({timeout:1500});
   await page.getByRole('button',{name:new RegExp('^'+height+'p')}).click({timeout:1500});
 }
-export const renditionMatches=(url,height)=>[480,720,1080].includes(height)&&new RegExp('(?:s|/)'+height+'p(?:[/?&#._-]|$)','i').test(url);
+export const renditionMatches=(url,height)=>[360,480,720,1080].includes(height)&&new RegExp('(?:s|/)'+height+'p(?:[/?&#._-]|$)','i').test(url);
 export function subtitleEntries(data){
  const rows=Array.isArray(data)?data:data?.subtitles||data?.data||[];
  if(!Array.isArray(rows))return [];
@@ -103,7 +225,7 @@ export class MovieSource{
     // A separate timeline keeps the active relay unchanged until handoff. Reads,
     // browser lifetime and bounded caches remain owned by the original source.
     const view=Object.create(this);view.read=this.read.bind(this);view.quality=height;
-    const [video,audio]=await Promise.all([this.fetchBytes(this.frame,choice.video,1000000),choice.audio?this.fetchBytes(this.frame,choice.audio,1000000):null]);
+    const [video,audio]=await Promise.all([this.fetchSegment(choice.video,1000000),choice.audio?this.fetchSegment(choice.audio,1000000):null]);
     view.playlist=parsePlaylist(video.toString('utf8'),choice.video);
     view.audioPlaylist=audio?parsePlaylist(audio.toString('utf8'),choice.audio):null;
     if(Math.abs(view.playlist.duration-this.playlist.duration)>5||(view.audioPlaylist&&Math.abs(view.audioPlaylist.duration-view.playlist.duration)>5))throw new RemoteError('The video and audio timelines do not match.');
@@ -111,35 +233,39 @@ export class MovieSource{
     if(this.closed)throw new RemoteError('The video session has ended.',409);
     return view;
   }
-  async open(value,{signal,onStage=()=>{},onSubtitles=()=>{},onTiming=()=>{},onDiagnostic=()=>{},onFetch=()=>{},position=0,quality=480,playlistWaitMs=75000}={}){
+  async open(value,{signal,catalog,sharedBrowser,acquireBuffer,allowFallback=false,onFallback=()=>{},onStage=()=>{},onPlayerReady=()=>{},onSubtitles=()=>{},onTiming=()=>{},onDiagnostic=()=>{},onFetch=()=>{},position=0,quality=480}={}){
     this.onDiagnostic=onDiagnostic;this.onFetch=onFetch;const started=performance.now();let phaseStarted=started;
     const timing=phase=>{const now=performance.now();onTiming({phase,ms:Math.round(now-phaseStarted)});phaseStarted=now;};
-    const url=movieURL(value);if(!await publicGuard()(url))throw new RemoteError('This address is not a reachable public HTTPS video page.');const {chromium}=await import('playwright');
+    const url=movieURL(value);if(!await publicGuard()(url))throw new RemoteError('This address is not a reachable public HTTPS video page.');
     if(signal?.aborted)throw new RemoteError('Playback cancelled.');
+    this.shared=Boolean(sharedBrowser);
+    const warm=!sharedBrowser&&catalog?.takePlaybackBrowser?.();
+    if(warm){this.browser=warm.browser;this.egress=warm.egress;}
+    else if(sharedBrowser)this.browser=await sharedBrowser();
+    else{
     const {browserEgress}=await import('./cast-egress.mjs');this.egress=await browserEgress();
-    // The Windows headless-shell executable opens a console. Full Chromium's
-    // headless mode uses a GUI-subsystem executable without showing a window.
-    const options={headless:true,...(process.platform==='win32'?{channel:'chromium'}:{}),proxy:this.egress.proxy,args:['--force-webrtc-ip-handling-policy=disable_non_proxied_udp']};
-    try{this.browser=await chromium.launch(options);}catch{try{this.browser=await chromium.launch({...options,channel:'msedge'});}catch{throw new RemoteError('The playback browser is missing. On your PC, run Setup Playback.cmd.');}}
-    if(signal?.aborted||this.closed){await this.browser.close();throw new RemoteError('Playback cancelled.');}
+    try{this.browser=await playbackBrowser(this.egress.proxy);}catch(error){this.egress.close();throw error;}
+    }
+    if(signal?.aborted||this.closed){if(!this.shared)await this.browser.close();throw new RemoteError('Playback cancelled.');}
     this.context=await this.browser.newContext({acceptDownloads:false,serviceWorkers:'block',viewport:{width:1280,height:720}});
-    const allowed=publicGuard();
-    await this.context.route('**/*',async route=>{try{await (await allowed(route.request().url())?route.continue():route.abort());}catch{}});
+    if(this.closed){await this.context.close();throw new RemoteError('Playback cancelled.');}
+    const allowed=publicGuard(),site=new URL(url),route=providerRoute(site);
+    const lightweight=this.shared||route||['www.movy.sc','cinejoy.pk','www.cinejoy.pk','aether.st'].includes(site.hostname);
+    await this.context.route('**/*',async route=>{try{if(lightweight&&['image','font'].includes(route.request().resourceType()))return await route.abort();await (await allowed(route.request().url())?route.continue():route.abort());}catch{}});
     await this.context.routeWebSocket('**/*',ws=>ws.close());
     this.page=await this.context.newPage();
     this.context.on('page',p=>{if(p!==this.page)p.close().catch(()=>{});});
-    const candidates=[];const captions=new Map(),captionJobs=new Set(),playlistReads=new Map();
-    const inspect=async candidate=>{
-      if(!playlistReads.has(candidate.url)){
-        if(playlistReads.size>=16)playlistReads.delete(playlistReads.keys().next().value);
-        const read=browserBytes(candidate.frame,candidate.url,1000000).then(bytes=>bytes.toString('utf8')).catch(error=>{playlistReads.delete(candidate.url);throw error;});playlistReads.set(candidate.url,read);
-      }
-      return {...candidate,text:await playlistReads.get(candidate.url)};
-    };
+    const candidates=[];const captions=new Map(),captionJobs=new Set(),playlistReads=new ManifestReads(browserBytes,()=>onDiagnostic({event:'playlist-reused'}));
+    const inspect=async candidate=>({...candidate,text:(await playlistReads.read(candidate.frame,candidate.url)).toString('utf8')});
+    let wake,observing=true;
+    const waitForCandidate=()=>new Promise(resolve=>{
+      const timer=setTimeout(()=>{wake=null;resolve();},500);
+      wake=()=>{clearTimeout(timer);wake=null;resolve();};
+    });
     await this.context.addInitScript(()=>{window.__tvRemoteProtected=false;document.addEventListener('encrypted',()=>{window.__tvRemoteProtected=true;},true);});
     this.page.on('response',r=>{
       try{if(!r.ok())return;const type=r.headers()['content-type']||'',address=r.url();
-        if(type.includes('mpegurl')||/\.m3u8(?:\?|$)/i.test(address)){if(candidates.length>=64)candidates.shift();candidates.push({url:address,frame:r.frame()});}
+        if(type.includes('mpegurl')||/\.m3u8(?:\?|$)/i.test(address)){if(!observing)return;if(!candidates.length)onTiming({phase:'first-playlist',ms:Math.round(performance.now()-started)});if(candidates.length>=64)candidates.shift();candidates.push({url:address,frame:r.frame()});wake?.();playlistReads.observe(r);}
         if(type.includes('json')&&/subtitle|caption|sub\.|opensubtitles/i.test(new URL(address).hostname+new URL(address).pathname)&&Number(r.headers()['content-length']||0)<2000000){
           const job=r.json().then(data=>{for(const item of subtitleEntries(data))if(captions.size<30)captions.set(item.url,{...item,frame:r.frame()});}).catch(()=>{}).finally(()=>captionJobs.delete(job));captionJobs.add(job);
         }
@@ -148,16 +274,47 @@ export class MovieSource{
     });
     signal?.addEventListener('abort',()=>{void this.close();},{once:true});
     timing('browser');onStage('Opening video…');
-    await this.page.goto(url,{waitUntil:'domcontentloaded',timeout:30000}).catch(()=>{});
+    const sweetEpisode=route?.source==='sweetfox'&&route.match[1]==='tv';
+    let direct=route?.source==='shuttletv';
+    const navigate=(target,timeout)=>this.page.goto(target,{waitUntil:'commit',timeout}).catch(()=>null);
+    let response=await navigate(playbackPage(url),direct?8000:30000);
+    const normalPage=async()=>{
+      direct=false;
+      onDiagnostic({event:'player-page-fallback'});
+      const result=await navigate(url,15000);
+      candidates.length=0;playlistReads.entries.clear();captions.clear();
+      if(!result||result.status()>=400)throw new RemoteError('ShuttleTV could not open this title. Try another server.');
+      return result;
+    };
+    if(direct&&(!response||response.status()===404||response.status()>=500)&&!this.closed)response=await normalPage();
+    const directDeadline=Date.now()+16000;
+    if(response&&response.status()>=400)throw new RemoteError('The provider page is unavailable. Try another provider.');
     timing('navigation');
-    const isMovy=['movy.sx','www.movy.sx'].includes(new URL(url).hostname);
-    const discoveryStarted=Date.now(),end=discoveryStarted+75000;let qualityChosen=false,qualityAttempts=0,qualityWaitUntil=0,playClicks=0,lastPlay=0,selected,lastError;
+    const dedicatedPlayer=['dulo','fourmovie'].includes(route?.source);
+    if(dedicatedPlayer)await openMoviePlayer(this.page,route.source,candidates);
+    const isMovy=['movy.sc','www.movy.sc'].includes(new URL(url).hostname);
+    let playerReady=false;
+    const end=Date.now()+75000;let qualityChosen=false,qualityAttempts=0,qualityWaitUntil=0,playClicks=0,lastPlay=0,selected,lastError;
     while(Date.now()<end&&!this.closed){
-      for(const frame of this.page.frames()){
-        if(await frame.evaluate(()=>Boolean(window.__tvRemoteProtected)||[...document.querySelectorAll('video')].some(v=>v.mediaKeys)).catch(()=>false))throw new RemoteError('This website uses protected video playback, which is not supported.');
-        await frame.locator('video').evaluateAll(videos=>videos.forEach(v=>{v.muted=true;void v.play().catch(()=>{});})).catch(()=>{});
+      if(direct&&!candidates.length&&Date.now()>=directDeadline){
+        await normalPage();
+        playClicks=0;lastPlay=0;
       }
-      if(playClicks<3&&!candidates.length&&Date.now()-lastPlay>8000){
+      const previousCandidate=candidates.at(-1);
+      if(!playerReady&&(candidates.length||await this.page.evaluate(()=>Boolean(
+        document.querySelector('video')||/Conjuring Server|S\d+\s*:\s*E\d+/i.test(document.title+' '+document.body?.innerText.slice(0,160))
+      )).catch(()=>false))){
+        playerReady=true;
+        onPlayerReady();
+      }
+      const protectedFrames=await Promise.all(this.page.frames().map(frame=>frame.evaluate(()=>{
+        const videos=[...document.querySelectorAll('video')];
+        if(window.__tvRemoteProtected||videos.some(v=>v.mediaKeys))return true;
+        for(const video of videos)if(video.paused){video.muted=true;void video.play().catch(()=>{});}
+        return false;
+      }).catch(()=>false)));
+      if(protectedFrames.some(Boolean))throw new RemoteError('This website uses protected video playback, which is not supported.');
+      if(!dedicatedPlayer&&!sweetEpisode&&playClicks<3&&!candidates.length&&Date.now()-lastPlay>8000){
         const play=this.page.getByRole('button',{name:/^(play|play video|watch now|watch movie)$/i}).first();
         if(await play.isVisible().catch(()=>false)){await play.click({timeout:1500}).catch(()=>{});playClicks++;lastPlay=Date.now();}
       }
@@ -170,59 +327,108 @@ export class MovieSource{
         // A master already lists the requested rendition. Waiting for a site
         // quality-menu request adds eight seconds without improving selection.
         if(!master&&isMovy&&!preferred&&!qualityChosen&&qualityAttempts<3){qualityAttempts++;try{await chooseMovieQuality(this.page,quality);qualityChosen=true;qualityWaitUntil=Date.now()+8000;}catch{}}
-        if(!master&&isMovy&&!preferred&&((!qualityChosen&&qualityAttempts<3)||Date.now()<qualityWaitUntil)){await this.page.waitForTimeout(500);continue;}
+        if(!master&&isMovy&&!preferred&&((!qualityChosen&&qualityAttempts<3)||Date.now()<qualityWaitUntil)){if(previousCandidate===candidates.at(-1))await waitForCandidate();continue;}
         try{
           if(master){
             const chosen=parseMaster(master.text,master.url,quality);this.frame=master.frame;
-            const [videoBytes,audioBytes]=await Promise.all([browserBytes(this.frame,chosen.video.url,1000000),chosen.audio?browserBytes(this.frame,chosen.audio.url,1000000):null]);
+            const [videoBytes,audioBytes]=await Promise.all([playlistReads.read(this.frame,chosen.video.url),chosen.audio?playlistReads.read(this.frame,chosen.audio.url):null]);
             this.playlist=parsePlaylist(videoBytes.toString('utf8'),chosen.video.url);this.quality=chosen.video.height||quality;
             if(chosen.audio){this.audioPlaylist=parsePlaylist(audioBytes.toString('utf8'),chosen.audio.url);if(Math.abs(this.audioPlaylist.duration-this.playlist.duration)>5)throw new RemoteError('The video and audio timelines do not match.');}
             selected=master;
             this.rememberMaster(master);
           }else{
             const wanted=inspected.findLast(x=>isMovy&&renditionMatches(x.url,quality)&&x.text.includes('#EXTINF:'))||inspected.findLast(x=>x.text.includes('#EXTINF:'));
-            if(wanted){this.playlist=parsePlaylist(wanted.text,wanted.url);this.frame=wanted.frame;this.quality=Number(wanted.url.match(/(?:s|\/)(\d{3,4})p/)?.[1])||quality;selected=wanted;this.renditions=new Map(inspected.filter(x=>x.frame===this.frame&&x.text.includes('#EXTINF:')).flatMap(x=>{const h=Number(x.url.match(/(?:s|\/)(\d{3,4})p/)?.[1]);return h>0&&h<=1080?[[h,{video:x.url,audio:null}]]:[];}));this.qualities=[...this.renditions.keys()].sort((a,b)=>a-b);}
+            if(wanted){this.playlist=parsePlaylist(wanted.text,wanted.url);this.frame=wanted.frame;this.quality=Number(wanted.url.match(/(?:s|\/)(\d{3,4})p/)?.[1])||quality;selected=wanted;this.renditions=new Map(inspected.filter(x=>x.frame===this.frame&&x.text.includes('#EXTINF:')).flatMap(x=>{const h=Number(x.url.match(/(?:s|\/)(\d{3,4})p/)?.[1]);return h>0&&h<=2160?[[h,{video:x.url,audio:null}]]:[];}));this.qualities=[...this.renditions.keys()].sort((a,b)=>a-b);}
           }
           if(this.playlist)break;
         }catch(error){lastError=error;if(error instanceof RemoteError&&/Protected|codec|timelines/.test(error.message))throw error;}
       }
-      if(!candidates.length&&Date.now()-discoveryStarted>=playlistWaitMs)break;
-      await this.page.waitForTimeout(500);
+      if(previousCandidate===candidates.at(-1))await waitForCandidate();
     }
+    observing=false;playlistReads.entries.clear();
     if(this.closed||signal?.aborted)throw new RemoteError('Playback cancelled.');
-    if(!this.playlist){
-      if(!candidates.length)throw new MissingPlaylist();
-      throw lastError instanceof RemoteError?lastError:new RemoteError('The stream could not be read. Try another server or a direct HLS video link.');
-    }
+    if(!this.playlist)throw lastError instanceof RemoteError?lastError:new RemoteError('No supported video was found on this page. Choose another server. Sites requiring login or protected playback are not supported.');
     timing('source-discovery');
-    for(const frame of this.page.frames()){
-      await frame.locator('video').evaluateAll(videos=>videos.forEach(v=>{v.pause();for(const t of v.textTracks)t.mode='disabled';})).catch(()=>{});
-    }
-    const rawTitle=await this.page.title();this.title=rawTitle.replace(/\s*[-|–]\s*(Movy|Cinejoy|Aether|Watch).*$/i,'').replace(/^Watch\s+/i,'').slice(0,120)||'Video';
-    const episode=url.match(/\/(?:watch\/)?tv\/\d+\/(\d+)\/(\d+)/);if(episode&&!/\bS\d+\s*[:-]?\s*E\d+/i.test(this.title))this.title+=' · S'+episode[1]+' E'+episode[2];
+    const [,rawTitle]=await Promise.all([
+      Promise.all(this.page.frames().map(frame=>frame.locator('video').evaluateAll(videos=>videos.forEach(v=>{v.pause();for(const t of v.textTracks)t.mode='disabled';})).catch(()=>{}))),
+      this.page.title()
+    ]);this.title=rawTitle.replace(/\s*[-|–]\s*(Movy|Cinejoy|Aether|Watch).*$/i,'').replace(/^Watch\s+/i,'').slice(0,120)||'Video';
+    const episode=url.match(/\/(?:watch\/)?tv\/\d+\/(\d+)\/(\d+)/);if(episode&&!/\bS\d+\s*[:-]?\s*E\d+/i.test(this.title))this.title+=' S'+episode[1]+' E'+episode[2];
     onStage('Buffering video…');
-    await this.prepareMedia(position);
+    const release=await acquireBuffer?.();
+    try{signal?.throwIfAborted();await this.prepareStartup(position,allowFallback,onFallback,Boolean(acquireBuffer));}finally{release?.();}
     timing('initial-buffer');
     // Optional subtitle servers must not delay a movie with subtitles off.
     // A saved source-subtitle selection is awaited explicitly by CastManager.
     this.subtitleStatus='loading';
     const captionStarted=performance.now();
-    this.subtitlesReady=this.discoverSubtitles(captions,captionJobs).catch(()=>{if(!this.closed)this.subtitleStatus=this.subtitles.length?'ready':'failed';}).then(()=>{
+    // Resume as soon as the saved caption is ready, independent of other languages.
+    this.subtitlesReady=this.discoverSubtitles(captions,captionJobs,()=>{
+      onSubtitles();
+      this.captionUpdated?.();
+    }).catch(()=>{if(!this.closed)this.subtitleStatus=this.subtitles.length?'ready':'failed';}).then(()=>{
       if(this.closed)return;onTiming({phase:'source-subtitles',ms:Math.round(performance.now()-captionStarted)});onSubtitles();
     });
     onTiming({phase:'source-open',ms:Math.round(performance.now()-started)});
     return this;
   }
-  async prepareMedia(position=0){
+  async prepareStartup(position,allowFallback,onFallback,racing=false){
+    // Only automatic 720p starts may step down. Never reinterpret a protected
+    // stream, a cancelled start or a failed manual quality selection.
+    const fallback=allowFallback&&this.quality===720
+      ?[480,360].filter(height=>this.renditions?.has(height)):[];
+    const index=()=>Math.max(0,this.playlist.segments.findLastIndex(s=>s.start<=position));
+    this.fastRetry=fallback.length>0;
+    try{
+      await this.prepareMedia(position,allowFallback||racing);
+      // Every automatic candidate must fill the same startup buffer before winning.
+      if(allowFallback||racing)await this.prime(index());
+    }catch(error){
+      if(!fallback.length||!error.retryable||this.closed)throw error;
+      this.fastRetry=false;
+      for(const height of fallback){
+        onFallback(height);
+        try{
+          const next=await this.prepareQuality(height,position);
+          if(this.closed)throw new RemoteError('Playback cancelled.');
+          const start=Math.max(0,next.playlist.segments.findLastIndex(s=>s.start<=position));
+          await next.prime(start);
+          this.playlist=next.playlist;this.audioPlaylist=next.audioPlaylist;
+          this.quality=height;this.fellBack=true;
+          return;
+        }catch(failure){
+          if(this.closed||!failure.retryable||height===fallback.at(-1))throw failure;
+        }
+      }
+    }finally{this.fastRetry=false;}
+  }
+  async prepareMedia(position=0,priming=false){
     const target=Number.isFinite(position)?Math.max(0,Math.min(position,this.playlist.duration-1)):0;
     const index=Math.max(0,this.playlist.segments.findLastIndex(s=>s.start<=target));
-    const [video,audio]=await Promise.all([this.read(this.playlist.init||this.playlist.segments[index].url),this.audioPlaylist?.init?this.read(this.audioPlaylist.init):null]);
+    // For transport streams the first segment is the format probe. Start its
+    // neighbour concurrently, still validating the probe before accepting it.
+    const neighbour=!this.playlist.init&&this.playlist.segments[index+1];
+    const first=this.read(this.playlist.init||this.playlist.segments[index].url);
+    const ahead=neighbour?this.read(neighbour.url):null;
+    // Fill the third existing video slot during the TS probe. For fMP4,
+    // validate both init records before scheduling any media downloads.
+    const third=priming&&neighbour&&this.playlist.segments[index+2];
+    const extra=third&&third.start<this.playlist.segments[index].start+22?this.read(third.url):null;
+    const [video,audio]=await Promise.all([first,this.audioPlaylist?.init?this.read(this.audioPlaylist.init):null,ahead,extra]);
     if(this.playlist.init){if(!video.includes(Buffer.from('avc1'))||(!this.audioPlaylist&&!video.includes(Buffer.from('mp4a')))||['encv','enca','pssh'].some(t=>video.includes(Buffer.from(t))))throw new RemoteError('This video uses an unsupported codec or protected format.');}
     else if(video[0]!==0x47||video[188]!==0x47)throw new RemoteError('This video segment format is not supported.');
     if(audio&&(!audio.includes(Buffer.from('mp4a'))||['enca','pssh'].some(t=>audio.includes(Buffer.from(t)))))throw new RemoteError('This audio format is not supported.');
-    await this.buffer(index,2);
+    if(!priming)await this.buffer(index,2);
   }
-  async discoverSubtitles(captions,captionJobs){
+  async waitForCaption(label){
+    if(!label)return this.subtitlesReady;
+    const ready=this.subtitlesReady;
+    const available=()=>this.subtitles.some(t=>t.label.toLowerCase()===label.toLowerCase());
+    if(available())return;
+    const found=new Promise(resolve=>{this.captionUpdated=()=>{if(available()||this.closed)resolve();};});
+    try{await Promise.race([found,ready]);}finally{this.captionUpdated=null;}
+  }
+  async discoverSubtitles(captions,captionJobs,onUpdate=()=>{}){
     if(captionJobs.size)await Promise.race([Promise.allSettled([...captionJobs]),new Promise(resolve=>setTimeout(resolve,2000))]);
     if(this.closed)return;const trackChoices=[];
     // Track elements may appear while the initial media buffer is loading.
@@ -237,13 +443,48 @@ export class MovieSource{
     for(const track of trackChoices){const lang=track.lang||'und';if(languages.has(lang)||captionChoices.length>=10)continue;languages.add(lang);captionChoices.push(track);}
     for(const item of captions.values())if(!captionChoices.some(t=>t.url===item.url)&&captionChoices.length<12)captionChoices.push(item);
     this.onSubtitleEvent({stage:'choices',domTracks:trackChoices.length,networkTracks:captions.size,choices:captionChoices.length});
-    for(let n=0;n<captionChoices.length;n+=2)await Promise.all(captionChoices.slice(n,n+2).map(async item=>{
-      if(this.closed)return;let stage='fetch';try{this.onSubtitleEvent({stage:'attempt',label:item.label||'',lang:item.lang||''});let bytes=await browserBytes(item.frame,item.url,2000000,5000);if(this.closed)return;stage='decode';if(bytes[0]===0x1f&&bytes[1]===0x8b)bytes=gunzipSync(bytes,{maxOutputLength:2000000});const body=bytes.toString('utf8');stage='parse';if(!vttToSrt(body).trim()){this.onSubtitleEvent({stage:'empty'});return;}stage='label';let label=item.label||(item.lang?names.of(item.lang):decodeURIComponent(new URL(item.url).pathname.split('/').at(-1).replace(/\.(vtt|srt)$/i,'')));if(/^eng?$/i.test(label))label='English';loaded.push({id:'',label:String(label||'Subtitles').slice(0,40),text:body});this.onSubtitleEvent({stage:'loaded',label:String(label).slice(0,40),bytes:bytes.length});}catch(error){this.onSubtitleEvent({stage:'failed',at:stage,error:error.name,status:Number(error.message?.match(/Source HTTP (\d+)/)?.[1])||null,timeout:/timeout|timed out|abort/i.test(error.message)});}
-    }));
+    // Publish early without renumbering a track that is already selectable.
+    const preferred=[...trackChoices,...captions.values()].filter(englishTrack)
+      .sort((a,b)=>Number(/^English/i.test(b.label))-Number(/^English/i.test(a.label)));
+    const primary=preferred[0],alternate=preferred.find(t=>t.url!==primary?.url&&/^English/i.test(t.label));
+    const others=captionChoices.filter(t=>!englishTrack(t));
+    const load=async (item,timeout)=>{
+      if(this.closed)return false;
+      let stage='fetch';
+      try{
+        this.onSubtitleEvent({stage:'attempt',label:item.label||'',lang:item.lang||''});
+        let bytes=await this.fetchBytes(item.frame,item.url,2000000,timeout);
+        if(this.closed)return false;
+        stage='decode';
+        if(bytes[0]===31&&bytes[1]===139)bytes=gunzipSync(bytes,{maxOutputLength:2000000});
+        const body=bytes.toString('utf8');
+        stage='parse';
+        if(!vttToSrt(body).trim()){this.onSubtitleEvent({stage:'empty'});return false;}
+        let label=item.label||(item.lang?names.of(item.lang):'Subtitles');
+        if(/^eng?$/i.test(label))label='English';
+        label=String(label).slice(0,40);
+        if(loaded.some(t=>t.label.toLowerCase()===label.toLowerCase()))return true;
+        loaded.push({id:String(loaded.length),label,text:body});
+        const sorted=[...loaded].sort((a,b)=>Number(englishTrack(b))-Number(englishTrack(a))||a.label.localeCompare(b.label));
+        this.subtitles=[...sorted,...this.subtitles.filter(t=>t.id.startsWith('ext-'))];
+        this.subtitleStatus='ready';
+        onUpdate();
+        this.onSubtitleEvent({stage:'loaded',label,bytes:bytes.length});
+        return true;
+      }catch(error){
+        this.onSubtitleEvent({stage:'failed',at:stage,error:error.name,status:error.sourceStatus||null,timeout:error.sourceKind==='timeout'});
+        if(error.sourceStatus>=400&&error.sourceStatus<500&&![408,429].includes(error.sourceStatus))return true;
+        return false;
+      }
+    };
+    // One background worker for English and one for other languages.
+    await Promise.all([
+      (async()=>{
+        if(primary&&!await load(primary,20000)&&!this.closed)await load(alternate||primary,15000);
+      })(),
+      (async()=>{for(const item of others){if(this.closed)return;await load(item,5000);}})()
+    ]);
     if(this.closed)return;
-    const tracks=loaded.filter((t,i,all)=>all.findIndex(x=>x.label.toLocaleLowerCase()===t.label.toLocaleLowerCase())===i);
-    tracks.sort((a,b)=>(a.label==='English'?-1:b.label==='English'?1:a.label.localeCompare(b.label)));tracks.forEach((t,i)=>t.id=String(i));
-    this.subtitles=[...tracks,...this.subtitles.filter(t=>t.id.startsWith('ext-'))];
     this.subtitleStatus=this.subtitles.length?'ready':captionChoices.length?'failed':'unavailable';
   }
   async read(url){
@@ -257,14 +498,14 @@ export class MovieSource{
       this.cache.set(url,bytes);this.size+=bytes.length;
       for(const [key,b] of this.cache){if(this.size<=48000000)break;this.cache.delete(key);this.size-=b.length;}
       return bytes;
-    }).catch(error=>{if(this.closed)throw new RemoteError('The video session has ended.');const failure=new RemoteError('The video stream stopped responding. Stop playback and try the link again.');failure.sourceStatus=error.sourceStatus||Number(error.message?.match(/Source HTTP (\d+)/)?.[1])||null;if(error.sourceKind)this.onDiagnostic?.({event:'source-read-failed',kind:error.sourceKind,status:failure.sourceStatus,responseStatus:error.sourceResponseStatus,bytesRead:error.sourceBytesRead,expectedBytes:error.sourceExpectedBytes});this.onFetch?.({ms:performance.now()-started,status:failure.sourceStatus,failed:true});this.onDiagnostic?.({event:'source-http-failed',status:failure.sourceStatus});throw failure;}).finally(()=>this.jobs.delete(url));
+    }).catch(error=>{if(this.closed)throw new RemoteError('The video session has ended.');const failure=new RemoteError('The video stream stopped responding. Stop playback and try again.');failure.retryable=['timeout','network','http'].includes(error.sourceKind);failure.sourceStatus=error.sourceStatus||Number(error.message?.match(/Source HTTP (\d+)/)?.[1])||null;if(error.sourceKind)this.onDiagnostic?.({event:'source-read-failed',kind:error.sourceKind,status:failure.sourceStatus,responseStatus:error.sourceResponseStatus,bytesRead:error.sourceBytesRead,expectedBytes:error.sourceExpectedBytes});this.onFetch?.({ms:performance.now()-started,status:failure.sourceStatus,failed:true});this.onDiagnostic?.({event:'source-http-failed',status:failure.sourceStatus});throw failure;}).finally(()=>this.jobs.delete(url));
     this.jobs.set(url,job);return job;
   }
-  async fetchSegment(url){
+  async fetchSegment(url,limit=16000000){
     for(let attempt=0;attempt<3;attempt++){
-      try{return await this.fetchBytes(this.frame,url);}catch(error){
+      try{return await this.fetchBytes(this.frame,url,limit,attempt===0?12000:attempt===1?8500:18000);}catch(error){
         const status=Number(error.message?.match(/Source HTTP (\d+)/)?.[1]);
-        if(this.closed||['too-large','frame-closed'].includes(error.sourceKind)||attempt===2||(status&&status<500&&![408,429].includes(status)))throw error;
+        if(this.closed||(this.fastRetry&&attempt===1&&error.sourceKind==='timeout')||['too-large','frame-closed'].includes(error.sourceKind)||attempt===2||(status&&status<500&&![408,429].includes(status)))throw error;
         this.onDiagnostic?.({event:/timeout|abort/i.test(error.message)?'source-timeout':'source-retry',status});
         this.onFetch?.({retry:true});
         await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
@@ -281,15 +522,67 @@ export class MovieSource{
     if(this.audioPlaylist){const start=this.playlist.segments[Math.min(index,this.playlist.segments.length-1)]?.start||0;const audioIndex=Math.max(0,this.audioPlaylist.segments.findLastIndex(s=>s.start<=start));jobs.push(this.bufferTrack(this.audioPlaylist,audioIndex,count));}
     await Promise.all(jobs);
   }
+  async prime(index,seconds=22){
+    const start=this.playlist.segments[index].start;
+    const fill=async(playlist,first,workers)=>{
+      let cursor=first;
+      const pump=async()=>{
+        while(!this.closed&&cursor<playlist.segments.length&&cursor-first<12&&
+              playlist.segments[cursor].start<start+seconds){
+          const segment=playlist.segments[cursor++];
+          await this.read(segment.url);
+        }
+      };
+      await Promise.all(Array.from({length:workers},pump));
+    };
+    const jobs=[fill(this.playlist,index,3)];
+    if(this.audioPlaylist)jobs.push(fill(this.audioPlaylist,Math.max(0,this.audioPlaylist.segments.findLastIndex(s=>s.start<=start)),2));
+    await Promise.all(jobs);
+  }
   async *trackStream(playlist,index){
     if(playlist.init)yield await this.read(playlist.init);
-    for(let i=index;i<playlist.segments.length&&!this.closed;i++){
-      const bytes=await this.read(playlist.segments[i].url);
-      // A slow speculative chunk must not hold up the next already-cached one.
-      // read() deduplicates jobs; a required chunk still reports its own failure.
-      void this.bufferTrack(playlist,i+1,3).catch(()=>{});
-      yield bytes;
-    }
+    const audio=playlist===this.audioPlaylist;
+    const limit=audio?2:3,budget=audio?5000000:24000000;
+    const segments=playlist.segments,window=new Map();
+    let head=index,next=index,bytes=0,active=0,stopped=false;
+    // Refill on each completion, independently of FFmpeg's consumption rate.
+    // A slow segment never blocks unrelated reads or changes output order.
+    const fill=()=>{
+      while(!stopped&&!this.closed&&active<limit&&next<segments.length&&next-head<20){
+        if(next>head&&(bytes>=budget||segments[next].start-segments[head].start>=60))break;
+        const i=next++,slot={};window.set(i,slot);active++;
+        slot.job=this.read(segments[i].url).catch(error=>{
+          const status=error.sourceStatus;
+          // Use the time still available in the play queue to repair a gap.
+          // This occupies the original slot and does not grow concurrency.
+          if(stopped||this.closed||i===index||!error.retryable||
+             (status&&status<500&&![408,429].includes(status)))throw error;
+          return this.read(segments[i].url);
+        }).then(data=>{
+          slot.data=data;bytes+=data.length;
+        },error=>{slot.error=error;}).finally(()=>{
+          active--;
+          if(stopped||this.closed)return;
+          let seconds=0;
+          for(let j=head;window.get(j)?.data;j++)seconds+=segments[j].duration||0;
+          if(!audio)this.aheadSeconds=Math.round(seconds);
+          if(!slot.error)fill();
+        });
+      }
+    };
+    try{
+      while(head<segments.length&&!this.closed){
+        fill();
+        const slot=window.get(head);
+        await slot.job;
+        if(this.closed)return;
+        if(slot.error)throw slot.error;
+        window.delete(head++);bytes-=slot.data.length;
+        if(!audio)this.aheadSeconds=Math.max(0,(this.aheadSeconds||0)-Math.round(segments[head-1].duration||0));
+        fill();
+        yield slot.data;
+      }
+    }finally{stopped=true;window.clear();}
   }
-  async close(){if(this.closed)return;this.closed=true;this.cache.clear();this.size=0;this.egress?.close();await this.browser?.close().catch(()=>{});}
+  async close(){if(this.closed)return;this.closed=true;this.captionUpdated?.();this.cache.clear();this.size=0;this.egress?.close();await (this.shared?this.context:this.browser)?.close().catch(()=>{});}
 }

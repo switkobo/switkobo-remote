@@ -1,0 +1,19 @@
+# Switkobo mobile admin
+
+Open the private QR in deliverables/Pixel-Admin-Private.png on a trusted display. Use the iPhone Camera and Safari on the same private Wi-Fi. The dashboard uses https://switkobo.local:48768/ with a dedicated local CA. Scan deliverables/Pixel-Certificate.png within 24 hours after deployment. Compare the downloaded certificate SHA-256 against Get-FileHash "$env:LOCALAPPDATA\SwitkoboManager\Mobile\pixel-ca.cer" before trusting it. Install only that certificate in iOS Settings and enable it under General > About > Certificate Trust Settings. Then scan the private QR. If verification is unavailable, stop. Never share this QR. It contains a reusable administrator credential, separate from the TV remote. The browser removes the fragment and stores access in local storage. Forget device removes the browser copy only.
+
+Control Pixel wakes the phone. Swipe, tap, long press, or use Android navigation. Use the onscreen keyboard for typing. Done or leaving the page ends frame requests. Protected apps can show black frames. The Android service has screenshot and gesture privileges. Disable Switkobo Pixel Control in Android Accessibility to revoke screen control. The separate dashboard still allows server commands. The Android service accepts mutual TLS on loopback only, with the public dashboard certificate embedded at build time. Android keeps its private key in AndroidKeyStore.
+
+Termux runs mobile/ensure.sh from ~/pixel-tv/start.sh. A separate process handles Wi-Fi HTTPS, independent of the remote supervisor. It invokes the existing restricted control.mjs actions and advertises the local name while the remote is down. The TV link opens the existing HTTP remote, which uses its own pairing. No port forwarding to the public internet is needed.
+
+## Maintenance on the paired Windows PC
+
+The Mobile subfolder of %LOCALAPPDATA%\SwitkoboManager contains private pairing files and the latest package. Protect it. Run mobile/deploy.ps1 -Serial <wireless-ADB-endpoint> under PowerShell 7 with an idle Termux prompt. This sends the mobile web service and UI, separate from the TV deployment. Use -RotateAccess to replace the admin key and QR, then verify deployment before assuming the old credential is revoked. For Android service updates, use pixel/control/build.ps1 and install the resulting APK as an update with the original signing key. Preserve the .tools/control-build signing store.
+
+The public web certificate and local Android client certificate are separate. The web leaf lasts 360 days. The issuer key was discarded. For renewal, archive web.pfx and pixel-ca.cer, run mobile/issue-web.ps1 with the current Pixel IP, deploy, and replace the trusted root on the iPhone. Renewing the internal dashboard.pfx also requires rebuilding the Android app with its matching dashboard.cer. Preserve tls.key for both PFX files. If reinstalling Android from scratch, authorize Accessibility and pair the new service certificate (SwitCert public DER in base64 from the authorized Android log, saved in PEM format as pixel.pem on the PC). Check the installation on the intended Pixel before pairing. Never put key files under the public web folder.
+
+## Live video
+
+Open Control Pixel and tap Live video. Android asks to share the Pixel screen each session. Tap Start now in the mirrored Android prompt. Use Stop live for the basic view or Done to disconnect. Android may also end projection on lock, rotation or thermal throttling. Protected content can appear blank. No microphone or audio is included.
+
+The Android foreground service sends H.264 at up to 30 fps during motion over the existing authenticated TLS bridge. The browser uses WebCodecs over a streaming HTTPS POST. The basic viewer stays available if video is unsupported. Swipes are dispatched on finger release. Test the stream parser and fallback with node --test mobile/live.test.cjs.
