@@ -30,6 +30,8 @@ test('a different entity never gets appended to the original segment',async()=>{
 });
 test('without a strong validator a whole response replaces the partial segment',async()=>{
  const {frame,calls}=fixture('W/"weak"',false,true);
- assert.equal((await browserBytes(frame,'https://media.example/a',16000000,12000)).toString(),'123456');
+ const bytes=await browserBytes(frame,'https://media.example/a',16000000,12000);
+ assert.equal(bytes.toString(),'123456');
+ assert.deepEqual(bytes.transfer,{received:9,retries:1,retryBytes:6});
  assert.deepEqual(calls,[undefined,'bytes=0-']);
 });

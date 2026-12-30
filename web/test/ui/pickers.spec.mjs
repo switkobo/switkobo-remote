@@ -77,7 +77,7 @@ test('opening a home suggestion previews it and Back restores search',async({pag
  await page.locator('.home-feature').click();
  await expect(page.locator('.movie-preview-heading h3')).toHaveText('Interstellar');
  await expect(page.locator('#movie-provider-display')).toHaveText('Automatic');
- await page.locator('#catalog-back').click();
+ await page.locator('#cinema-back').click();
  await expect(page.locator('.home-feature')).toBeVisible();
  expect(await(await request.get('/__test/starts')).json()).toEqual([]);
 });

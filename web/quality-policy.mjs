@@ -4,7 +4,7 @@ export class QualityPolicy{
   constructor(){this.reset();}
   reset(){
     this.goodSince=null;
-    this.lowSince=null;
+    this.lowSince=this.behindSince=null;
     this.lastRetries=null;
     this.cooldown=0;
     this.lastRetry=-Infinity;
@@ -12,9 +12,9 @@ export class QualityPolicy{
     this.slow=false;
     this.upgradeAfter=0;
   }
-  sample({now,quality,position,ahead,retries,playing,remaining,lower=480,ceiling=720,has1080=false}){
+  sample({now,quality,behind=false,position,ahead,retries,playing,remaining,lower=480,ceiling=720,has1080=false}){
     if(!playing||!Number.isFinite(ahead)||remaining<45){
-      this.progress=null;this.slow=false;this.goodSince=this.lowSince=null;return null;
+      this.progress=null;this.slow=false;this.goodSince=this.lowSince=this.behindSince=null;return null;
     }
     // The input queue can stay full while subtitle encoding or TV delivery stalls.
     if(Number.isFinite(position)){
@@ -32,9 +32,10 @@ export class QualityPolicy{
     const trouble=now-this.lastRetry<12000;
     const higher=quality>=720;
     this.lowSince=ahead<(quality>720?18:10)?(this.lowSince??now):null;
-    this.goodSince=!this.slow&&now>=this.upgradeAfter&&ahead>=(higher?36:30)&&!trouble?(this.goodSince??now):null;
+    this.behindSince=behind&&this.lowSince!==null?(this.behindSince??now):null;
+    this.goodSince=!behind&&!this.slow&&now>=this.upgradeAfter&&ahead>=(higher?36:30)&&!trouble?(this.goodSince??now):null;
     if(now<this.cooldown)return null;
-    if(quality>=720&&(this.slow||(this.lowSince!==null&&trouble&&now-this.lowSince>=3000))){
+    if(quality>=720&&(this.slow||(this.behindSince!==null&&now-this.behindSince>=4000)||(this.lowSince!==null&&trouble&&now-this.lowSince>=3000))){
       if(quality>1080&&has1080)return 1080;
       return quality>720?720:lower;
     }
@@ -46,7 +47,7 @@ export class QualityPolicy{
   }
   attempted(now,target){
     this.progress=null;this.slow=false;
-    this.goodSince=this.lowSince=null;
+    this.goodSince=this.lowSince=this.behindSince=null;
     this.cooldown=now+(target<720?30000:15000);
   }
 }

@@ -16,15 +16,15 @@ async function captureClick(page,selector){
  },selector);
 }
 
-test('Continue watching sets its final scroll before the detail transition begins and keeps Search selected',async({page})=>{
- const frame=await captureClick(page,'#continue-watching .resume-line:last-child .watch-row');expect(frame.beforeScroll).toBeGreaterThan(0);if(test.info().project.name.includes('iphone')){expect(frame.initial).toBeNull();expect(frame.transform).toBe('none');expect(frame.opacity).toBe('1');expect(frame.ghosts).toBe(0);}else{expect(frame.initial.scroll).toBe(0);expect(frame.initial.top).toBeCloseTo(frame.final.top,1);}await expect(page.locator('#movie-view-search')).toHaveAttribute('aria-current','page');
- await page.evaluate(()=>document.getAnimations().forEach(a=>a.finish()));await page.locator('#library-entry-back').click();await expect(page.locator('#movie-search')).toBeVisible();expect(await page.locator('#sheet-body').evaluate(e=>e.scrollTop)).toBeGreaterThan(0);
+test('Continue watching sets its final scroll before the detail transition begins and keeps Browse selected',async({page})=>{
+ const frame=await captureClick(page,'#continue-watching .resume-line:last-child .watch-row');expect(frame.beforeScroll).toBeGreaterThan(0);if(test.info().project.name.includes('iphone')){expect(frame.initial).toBeNull();expect(frame.transform).toBe('none');expect(frame.opacity).toBe('1');expect(frame.ghosts).toBe(0);}else{expect(frame.initial.scroll).toBe(0);expect(frame.initial.top).toBeCloseTo(frame.final.top,1);}await expect(page.locator('#movie-view-browse')).toHaveAttribute('aria-current','page');
+ await page.evaluate(()=>document.getAnimations().forEach(a=>a.finish()));await page.locator('#cinema-back').click();await expect(page.locator('#movie-search')).toBeVisible();expect(await page.locator('#sheet-body').evaluate(e=>e.scrollTop)).toBeGreaterThan(0);
 });
 
 test('a scrolled History list settles its detail position before animation and restores the list on Back',async({page})=>{
  await page.locator('#movie-view-history').click();await expect(page.locator('.watch-history .watch-row')).toHaveCount(20);await page.evaluate(()=>document.getAnimations().forEach(a=>a.finish()));
  const frame=await captureClick(page,'.watch-history .watch-row:last-child');expect(frame.beforeScroll).toBeGreaterThan(500);if(test.info().project.name.includes('iphone')){expect(frame.initial).toBeNull();expect(frame.transform).toBe('none');expect(frame.opacity).toBe('1');expect(frame.ghosts).toBe(0);}else{expect(frame.initial.scroll).toBe(0);expect(frame.initial.top).toBeCloseTo(frame.final.top,1);}await expect(page.locator('#movie-view-history')).toHaveAttribute('aria-current','page');
- await page.evaluate(()=>document.getAnimations().forEach(a=>a.finish()));await page.locator('#library-entry-back').click();await expect(page.locator('.watch-history .watch-row')).toHaveCount(20);expect(await page.locator('#sheet-body').evaluate(e=>e.scrollTop)).toBeGreaterThan(500);
+ await page.evaluate(()=>document.getAnimations().forEach(a=>a.finish()));await page.locator('#cinema-back').click();await expect(page.locator('.watch-history .watch-row')).toHaveCount(20);expect(await page.locator('#sheet-body').evaluate(e=>e.scrollTop)).toBeGreaterThan(500);
 });
 
 test('a late history refresh updates the saved position without replacing the preview or replaying its entrance',async({page})=>{

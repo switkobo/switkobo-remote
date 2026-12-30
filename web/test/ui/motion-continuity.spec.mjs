@@ -24,7 +24,7 @@ test('Back restores scrolled Discover without displacing the outgoing preview',a
  await page.locator('#movie-view-discover').click();await expect(page.locator('[data-discover-key]').first()).toBeVisible();
  await page.locator('#sheet-body').evaluate(e=>e.scrollTop=120);await page.evaluate(()=>{document.querySelector('[data-discover-key]').click();for(const a of document.getAnimations())a.finish();});
  const frame=await page.evaluate(()=>{
-  const before=document.querySelector('#library-page-content').getBoundingClientRect();document.querySelector('#catalog-back').click();
+  const before=document.querySelector('#library-page-content').getBoundingClientRect();document.querySelector('#cinema-back').click();
   for(const a of document.getAnimations())if(['content-change','content-exit'].includes(a.id)){a.pause();a.currentTime=0;}
   const copy=document.querySelector('.screen-copy').getBoundingClientRect();return {before:before.top,after:copy.top,scroll:document.querySelector('#sheet-body').scrollTop};
  });

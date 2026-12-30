@@ -175,23 +175,7 @@ partial class Manager {
         if(host==LocalName){
             var raw=Convert.FromBase64String((string)Query("backup")["backup"]);
             var settings=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(Encoding.UTF8.GetString(raw));
-            string node=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
-            string script=Path.Combine(Dir,"qr-"+Guid.NewGuid().ToString("N")+".cjs");
-            try{
-                using(var input=Assembly.GetExecutingAssembly().GetManifestResourceStream("local-qr.cjs"))
-                using(var output=File.Create(script))input.CopyTo(output);
-                var info=new ProcessStartInfo(node,"\""+script+"\""){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true};
-                using(var proc=Process.Start(info)){
-                    var result=proc.StandardOutput.ReadToEndAsync();
-                    proc.StandardInput.Write((string)settings["accessKey"]);proc.StandardInput.Close();
-                    if(!proc.WaitForExit(6000)){proc.Kill();throw new Exception("QR generation timed out.");}
-                    if(proc.ExitCode!=0)throw new Exception("QR generation failed.");
-                    var pixels=Convert.FromBase64String(result.Result);
-                    int side=(int)Math.Sqrt(pixels.Length);
-                    var code=BitmapSource.Create(side,side,96,96,PixelFormats.Gray8,null,pixels,side);
-                    code.Freeze();return code;
-                }
-            }finally{File.Delete(script);}
+            return LocalQR((string)settings["accessKey"],false);
         }
         var data=Query("qr");
         if((string)data["host"]!=host)throw new Exception("The Pixel address changed. Reconnect before pairing.");
@@ -202,19 +186,52 @@ partial class Manager {
         }
         return bitmap;
     }
-    static void ShowQR(BitmapSource bitmap){
+    static BitmapSource LocalQR(string key,bool pixel){
+        string node=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
+        string script=Path.Combine(Dir,"qr-"+Guid.NewGuid().ToString("N")+".cjs");
+        try{
+            using(var input=Assembly.GetExecutingAssembly().GetManifestResourceStream("local-qr.cjs"))
+            using(var output=File.Create(script))input.CopyTo(output);
+            var info=new ProcessStartInfo(node,"\""+script+"\""+(pixel?" pixel":"")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true};
+            using(var proc=Process.Start(info)){
+                var result=proc.StandardOutput.ReadToEndAsync();
+                proc.StandardInput.Write(key);proc.StandardInput.Close();
+                if(!proc.WaitForExit(6000)){proc.Kill();throw new Exception("QR generation timed out.");}
+                if(proc.ExitCode!=0)throw new Exception("QR generation failed.");
+                var pixels=Convert.FromBase64String(result.Result);
+                int side=(int)Math.Sqrt(pixels.Length);
+                var code=BitmapSource.Create(side,side,96,96,PixelFormats.Gray8,null,pixels,side);
+                code.Freeze();return code;
+            }
+        }finally{File.Delete(script);}
+    }
+    static BitmapSource PixelCode(){
+        var path=Path.Combine(Dir,"Mobile","admin.key");
+        if(!File.Exists(path))throw new Exception("Pixel Control is not set up on this PC.");
+        return LocalQR(File.ReadAllText(path).Trim(),true);
+    }
+    static async Task OpenPixelQR(Window owner,Button trigger){
+        trigger.IsEnabled=false;
+        try{
+            var bitmap=await Task.Run(()=>PixelCode());
+            if(owner.IsVisible)ShowQR(bitmap,true,owner);
+        }catch(Exception ex){
+            if(owner.IsVisible)MessageBox.Show(owner,ex.Message,"Pixel Control",MessageBoxButton.OK,MessageBoxImage.Warning);
+        }finally{trigger.IsEnabled=true;}
+    }
+    static void ShowQR(BitmapSource bitmap,bool pixel=false,Window owner=null){
         var panel=new StackPanel{Margin=new Thickness(22),Width=340};
-        var dialog=new Window{Owner=window,Title="Connect a phone",Content=panel,Background=Brushes.White,
+        var dialog=new Window{Owner=owner??window,Title=pixel?"Pixel Control":"Connect a phone",Content=panel,Background=Brushes.White,
             SizeToContent=SizeToContent.WidthAndHeight,ResizeMode=ResizeMode.NoResize,ShowInTaskbar=false,
             WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        panel.Children.Add(new TextBlock{Text="Scan to open TV Remote",FontSize=23,FontWeight=FontWeights.SemiBold,Foreground=Color("#102F3B")});
+        panel.Children.Add(new TextBlock{Text=pixel?"Scan to open Pixel Control":"Scan to open TV Remote",FontSize=23,FontWeight=FontWeights.SemiBold,Foreground=Color("#102F3B")});
         panel.Children.Add(new TextBlock{Text="Use your phone’s camera on the same Wi-Fi as the Pixel.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,7,0,0),FontSize=14});
         var side=Math.Min(320,Math.Max(180,SystemParameters.WorkArea.Height-285));
         var image=new Image{Source=bitmap,Width=side,Height=side};
         RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.NearestNeighbor);
         panel.Children.Add(image);
-        panel.Children.Add(new TextBlock{Text="http://"+host+":48765",HorizontalAlignment=HorizontalAlignment.Center,FontSize=15,Margin=new Thickness(0,0,0,10)});
-        panel.Children.Add(new TextBlock{Text="Keep this code private. Anyone who scans it on your network can control the TV.",TextWrapping=TextWrapping.Wrap,Foreground=Color("#536A78"),FontSize=14});
+        panel.Children.Add(new TextBlock{Text=pixel?"https://switkobo.local:48768":"http://"+host+":48765",HorizontalAlignment=HorizontalAlignment.Center,FontSize=15,Margin=new Thickness(0,0,0,10)});
+        panel.Children.Add(new TextBlock{Text=pixel?"Keep this code private. It grants control of the Pixel and server on your Wi-Fi.":"Keep this code private. Anyone who scans it on your network can control the TV.",TextWrapping=TextWrapping.Wrap,Foreground=Color("#536A78"),FontSize=14});
         var close=new Button{Content="Hide QR code",IsCancel=true,Margin=new Thickness(0,16,0,0),Padding=new Thickness(10),Background=Color("#385AE5"),Foreground=Brushes.White};
         panel.Children.Add(close);
         var hide=new DispatcherTimer{Interval=TimeSpan.FromSeconds(90)};
@@ -332,6 +349,7 @@ partial class Manager {
         Btn("Toggle").Click+=(s,e)=>Change(service=="Stopped"?"start":"stop");
         Btn("Logs").Click+=async(s,e)=>await Execute("logs");
         Btn("ControlPixel").Click+=async(s,e)=>await ControlPixel();
+        Btn("PixelQR").Click+=async(s,e)=>await OpenPixelQR(window,Btn("PixelQR"));
         Btn("QR").Click+=async(s,e)=>await Execute("qr");
         Btn("Backup").Click+=async(s,e)=>await Execute("backup");
         Btn("Folder").Click+=(s,e)=>{
@@ -345,6 +363,7 @@ partial class Manager {
             await Execute("status");
             if(check){
                 bool ok=online;
+                if(Array.IndexOf(args,"--pixel-qr")>=0)ShowQR(await Task.Run(()=>PixelCode()),true);
                 if(online&&Array.IndexOf(args,"--deploy")>=0)ok=await Publish(false);
                 if(online&&Array.IndexOf(args,"--qr")>=0)ShowQR(await Task.Run(()=>PairingCode()));
                 if(online&&Array.IndexOf(args,"--backup")>=0)await Execute("backup");

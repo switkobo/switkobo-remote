@@ -113,8 +113,7 @@ export class ProviderRace {
     this.quality=quality;
     this.started=Date.now();
     this.pending=new Set();
-    this.queue=[];
-    this.slots=2;
+    this.active=null;
     this.results={};
     owner.abort.signal.addEventListener('abort',()=>this.close(),{once:true});
   }
@@ -128,23 +127,38 @@ export class ProviderRace {
       return playbackBrowser(this.egress.proxy);
     })();
   }
-  acquire(signal){
+  // Discovery can overlap. Only the chosen candidate may start media reads.
+  // Keep ownership until validation finishes, even after the startup prime.
+  schedule(){
+    clearTimeout(this.grace);
+    if(this.closed||this.active||this.winner)return;
+    const candidates=[...this.pending];
+    const ready=candidates.find(c=>c.grant);
+    if(!ready)return;
+    const first=candidates[0];
+    const wait=(first.previous?6500:1200)-(Date.now()-this.started);
+    if(first!==ready&&wait>0){
+      this.grace=setTimeout(()=>this.schedule(),wait);
+      return;
+    }
+    this.active=ready;
+    ready.grant();
+  }
+  acquire(c,arm){
+    const signal=c.controller.signal;
     return new Promise((resolve,reject)=>{
-      const enter=()=>{
-        if(signal.aborted)return reject(signal.reason);
-        if(this.slots===0){this.queue.push(enter);return;}
-        this.slots--;
-        let held=true;
-        const release=()=>{
-          if(!held)return;
-          held=false;
-          this.slots++;
-          while(this.slots&&this.queue.length)this.queue.shift()();
-        };
-        signal.addEventListener('abort',release,{once:true});
-        resolve(release);
+      signal.throwIfAborted();
+      const cancel=()=>reject(signal.reason);
+      signal.addEventListener('abort',cancel,{once:true});
+      this.results[c.name].state='standby';
+      c.grant=()=>{
+        signal.removeEventListener('abort',cancel);
+        this.results[c.name].state='buffering';
+        arm(65000);
+        this.owner.data.message='Buffering video…';
+        resolve();
       };
-      enter();
+      if(this.replacing===c){this.active=c;c.grant();}else this.schedule();
     });
   }
   async givePreviewHeadStart(signal){
@@ -185,19 +199,19 @@ export class ProviderRace {
       const startSource=options=>c.preview?c.preview.play(options):source.open(url,options);
       await startSource({
         quality:this.quality,position:owner.resume?.position||0,signal,
-        allowFallback:this.quality===720,
+        allowFallback:this.quality===720&&owner.data.qualityMode==='auto',
         onFallback:height=>{
           if(signal.aborted)return;
           stats.state='trying '+height+'p';arm(36000);
           if(!this.winner)owner.data.message='Trying '+height+'p…';
         },
-        sharedBrowser:()=>this.browser(),acquireBuffer:()=>this.acquire(signal),
+        sharedBrowser:()=>this.browser(),acquireBuffer:()=>{clearTimeout(timer);return this.acquire(c,arm);},
         onTiming:e=>{
           if(signal.aborted)return;
           trace.sourcePhase(e);
           if(e.phase==='first-playlist')stats.firstPlaylistMs=Date.now()-this.started;
           if(e.phase==='source-discovery'){
-            stats.qualities=source.qualities;stats.state='buffering';stats.discoveryMs=Date.now()-this.started;arm(40000);
+            stats.qualities=source.qualities;stats.state='discovered';stats.discoveryMs=Date.now()-this.started;arm(40000);
           }
         },
         onFetch:e=>{trace.fetched(e);if(!this.winner){if(e.retry){stats.retries=(stats.retries||0)+1;for(const other of this.pending)other.extend?.();}if(e.bytes)stats.bytes=(stats.bytes||0)+e.bytes;}},onDiagnostic:e=>{if(e.event==='playlist-reused')stats.reused=(stats.reused||0)+1;if(e.event==='source-read-failed'){stats.failedRead=e.kind;stats.partial=e.bytesRead;stats.status=e.responseStatus;}trace.event(e);},
@@ -213,6 +227,7 @@ export class ProviderRace {
       return c;
     }catch(error){
       stats.state=this.closed||this.winner?'cancelled':signal.aborted?'timeout':'unavailable';
+      if(['timeout','unavailable'].includes(stats.state))owner.speeds.set(name,90000);
       this.drop(c);
       throw error;
     }finally{clearTimeout(timer);}
@@ -221,17 +236,20 @@ export class ProviderRace {
     if(!this.pending.delete(c))return;
     if(this.results[c.name]?.state==='ready')this.results[c.name].state='released';
     c.controller.abort();
+    if(this.active===c)this.active=null;
+    this.schedule();
     void Promise.resolve(c.source.close()).catch(()=>{});
   }
   async run(){
     const owner=this.owner;
-    const previous=[...(owner.library?.entries?.values()||[])].filter(e=>e.media?.id===this.media.id&&e.media.type===this.media.type).sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.media.provider;
+    const previous=[...(owner.library?.entries?.values()||[])].filter(e=>e.media?.id===this.media.id&&e.media.type===this.media.type&&automaticProviders.has(e.media.provider)).sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.media.provider;
     const ordered=Object.entries(routes(this.media,owner.catalog,()=>this.browser()))
       .filter(([name])=>automaticProviders.has(name))
       .sort(([a],[b])=>Number(b===previous)-Number(a===previous)||(owner.speeds.get(a)??30000)-(owner.speeds.get(b)??30000));
     for(const [name,route] of ordered){
       const preview=name==='shuttletv'?this.preview:null;
       const c={name,route,preview,previous:name===previous,controller:new AbortController(),trace:new PlaybackTrace(),source:preview?.source||owner.sourceFactory()};
+      owner.meter?.attach(c.source,name);
       this.pending.add(c);
       c.job=this.attempt(c);
     }
@@ -244,7 +262,7 @@ export class ProviderRace {
     // An opening provider is still a better bet than one with a failed read.
     const score=c=>{
       const r=this.results[c.name];
-      const progress={ready:4,buffering:3,'trying 480p':2,'trying 360p':2,opening:1};
+      const progress={ready:5,standby:4,discovered:3,buffering:3,'trying 480p':2,'trying 360p':2,opening:1};
       return (progress[r.state]||0)*10+(r.qualities?.some(q=>q<this.quality)?2:0)-Math.min(5,r.retries||0);
     };
     const candidates=[...this.pending].filter(c=>c!==best).sort((a,b)=>score(b)-score(a));
@@ -256,13 +274,16 @@ export class ProviderRace {
     const owner=this.owner;
     this.winner=c;
     this.results[c.name].state='selected';
-    owner.data.fellBack=Boolean(c.source.fellBack);owner.source=c.source;owner.watch=c.media;owner.trace=c.trace;
+    owner.data.fellBack=Boolean(c.source.fellBack);owner.source=c.source;owner.meter?.select(c.source);owner.watch=c.media;owner.trace=c.trace;
     owner.data.message='Preparing video…';
   }
   confirm(){
     if(this.confirmed)return;
     this.confirmed=true;
-    const w=this.winner,s=this.owner.speeds,ms=this.results[w.name].readyMs;
+    const w=this.winner,s=this.owner.speeds,stats=this.results[w.name];
+    const sample=this.owner.meter?.sample(w.source);
+    const ms=stats.readyMs+Math.min(45000,(stats.retries||0)*5000)+
+      (sample?.stalled?30000:sample?.measured?Math.round(12000/Math.max(.5,sample.mbps)):0);
     s.set(w.name,Math.round((s.get(w.name)??ms)*.6+ms*.4));
     if(this.backup)this.drop(this.backup);
     this.backup=null;
@@ -271,6 +292,9 @@ export class ProviderRace {
     const next=this.backup;
     this.backup=null;
     if(!next||!this.pending.has(next))return false;
+    // Only start the standby download after a rejected handoff.
+    if(next.grant&&this.active!==next){this.active=next;next.grant();}
+    else if(!next.grant)this.replacing=next;
     try{await next.job;}catch{return false;}
     if(this.closed||this.confirmed)return false;
     if(duration&&Math.abs(next.source.playlist.duration-duration)>Math.max(12,duration*.01)){
@@ -282,7 +306,7 @@ export class ProviderRace {
     return true;
   }
   close(){
-    this.closed=true;
+    this.closed=true;clearTimeout(this.grace);
     for(const c of this.pending)this.drop(c);
     this.egress?.close();
     if(this.preview){this.preview.claimed=false;this.preview.close();}

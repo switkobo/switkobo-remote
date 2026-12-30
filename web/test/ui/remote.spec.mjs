@@ -48,7 +48,7 @@ test('settings persist theme and editor protects unsaved changes',async({page})=
  await page.reload();
  await expect(page.locator('html')).toHaveAttribute('data-theme','light');
  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content','#f4f4f4');
- await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute('content','default');
+ await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute('content','black-translucent');
  expect(await page.locator('html').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(244, 244, 244)');
  await page.getByRole('button',{name:'Samsung Q65B',exact:true}).click();
  await page.getByRole('button',{name:'Edit saved TV details'}).click();

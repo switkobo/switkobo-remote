@@ -25,7 +25,8 @@ function renderCastOpening(cast){
  const art=$('#cast-opening-art'),key=item?.poster&&item.id&&item.source?catalogKey(item):'';
  if(art.dataset.key!==key||!art.firstElementChild){art.dataset.key=key;art.classList.toggle('has-poster',Boolean(key));if(key){art.dataset.posterKey=key;art.dataset.size='large';}else{delete art.dataset.posterKey;delete art.dataset.size;}art.innerHTML='<img class="poster-fallback" src="/icons/cinema-'+(key?'film':'tv')+'.svg" alt="">';window.loadCatalogPosters?.();}
  const attempt=cast.attempt;
- const help=cast.automatic&&cast.state==='loading'?'Checking ShuttleTV, Movy and Cinejoy':attempt?attempt.name+' ('+attempt.index+' of '+attempt.total+') for '+attempt.seconds+'s':'Playback will start on '+(snapshot.profile?.name||'your TV')+'.';
+ const buffering=Object.entries(cast.servers||{}).find(([,s])=>s.state==='buffering'||s.state?.startsWith('trying '))?.[0];
+ const help=cast.automatic&&cast.state==='loading'?(buffering?'Preparing '+moviePlaybackLabels[buffering]:'Checking ShuttleTV, Movy and Cinejoy'):attempt?attempt.name+' ('+attempt.index+' of '+attempt.total+') for '+attempt.seconds+'s':'Playback will start on '+(snapshot.profile?.name||'your TV')+'.';
  $('#cast-opening-help').textContent=helperOnline?help:retryHelp;
  $('#cast-opening-progress').setAttribute('aria-valuetext',helperOnline?(cast.message||'Preparing video'):'Waiting for the server');$('#cast-opening-progress').classList.toggle('is-waiting',!helperOnline);
 }
@@ -46,7 +47,12 @@ function updateSeekPreview(value,duration){
 const activeCast=()=>['loading','buffering','playing','paused'].includes(snapshot?.cast?.state);
 const castTime=value=>{const n=Math.floor(Math.max(0,Number(value)||0));return (n>=3600?Math.floor(n/3600)+':':'')+String(Math.floor(n/60)%60).padStart(n>=3600?2:1,'0')+':'+String(n%60).padStart(2,'0');};
 function openCast(){
-  castScreen=activeCast()||snapshot?.cast?.state==='ended'&&castSeries(snapshot.cast)?'player':'catalog';castSheetSignature='';openSheet('cast',activeCast()?'Now playing':'Find a movie','');window.renderCast();
+  if(sheet.open)return;
+  const restore=window.cinemaResume?.();
+  castScreen=restore?.screen||(activeCast()||snapshot?.cast?.state==='ended'&&castSeries(snapshot.cast)?'player':'catalog');
+  castSheetSignature='';catalogUI.signature='';delete $('#sheet-body').dataset.librarySignature;
+  openSheet('cast',activeCast()?'Now playing':'Find a movie','');window.renderCast();
+  if(restore)window.restoreCinemaScroll(restore);
 }
 $('#play-on-tv').onclick=openCast;
 let deviceTransfer=null;
@@ -111,12 +117,58 @@ $('#send-video').onclick=async()=>{
 };
 if(nativePlayback)deviceButton.hidden=true;
 $('#catalog-paste').onclick=()=>{resetFile();castScreen='link';castSheetSignature='';window.renderCast();};
+function videoData(bytes){
+  if(!bytes)return '0 MB';
+  if(bytes<100000)return '<0.1 MB';
+  return bytes>=1e9?(bytes/1e9).toFixed(2)+' GB':(bytes/1e6).toFixed(1)+' MB';
+}
+function deliveryDetails(saved=false){
+  return `<details class="delivery">
+    <summary><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-10 2 3h3"/></svg>
+      <span data-read="label"></span><span data-read="total"></span>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+    </summary>
+    <dl>
+      ${saved?'':'<dt>Recent download</dt><dd data-read="speed"></dd><dt>Video buffered on Pixel</dt><dd data-read="buffer"></dd>'}
+      <dt>Session data</dt><dd data-read="total"></dd>
+      <dt>Other servers</dt><dd data-read="other"></dd>
+      <dt data-read="retries"></dt><dd data-read="retry"></dd>
+      <dt>Discarded partial downloads</dt><dd data-read="lost"></dd>
+    </dl>
+    ${saved?'':'<stream-usage></stream-usage>'}
+    <p>Estimated audio and video downloads, including preloading. Categories can overlap. Excludes web pages and network overhead.</p>
+  </details>`;
+}
+function updateDelivery(el,d,cast){
+  el.hidden=!d;
+  if(!d)return;
+  const speed=Number.isFinite(d.mbps)?(d.mbps>0&&d.mbps<.1?'<0.1':d.mbps.toFixed(1))+' Mbps':null;
+  const slow=cast&&helperOnline&&(d.slow||cast.refill);
+  const label=!cast?'Last session':!helperOnline?'Offline':cast.refill?'Session data':slow?'Slow stream':cast.state==='paused'?'Paused':speed||
+    (cast.bufferAhead>0?Math.round(cast.bufferAhead)+'s buffered':cast.state==='loading'?'Connecting':'Waiting for video');
+  const values={label,total:videoData(d.bytes),speed:helperOnline&&speed||'—',
+    buffer:Number.isFinite(cast?.bufferAhead)?Math.round(cast.bufferAhead)+'s':'—',
+    other:videoData(d.otherBytes),retries:d.retries+(d.retries===1?' retry':' retries'),
+    retry:videoData(d.retryBytes),lost:videoData(d.discardedBytes)};
+  el.classList.toggle('is-slow',!!slow);
+  el.querySelectorAll('[data-read]').forEach(node=>{
+    const value=values[node.dataset.read];
+    if(node.textContent!==value)node.textContent=value;
+  });
+}
+function savedDelivery(d){
+  if(!d)return '';
+  const host=document.createElement('div');
+  host.innerHTML=deliveryDetails(true);
+  updateDelivery(host.firstElementChild,d);
+  return host.innerHTML;
+}
 window.renderCast=function(){
   window.refreshPickers?.();
   const cast=snapshot?.cast||{state:'idle'},active=activeCast(),ready=['playing','paused'].includes(cast.state);if(ready)castReadySession=cast.id;
-  $('#play-on-tv').disabled=!helperOnline;
+  $('#play-on-tv').disabled=!helperOnline;$('#remote-playing').hidden=!active;$('#remote-playing').disabled=!helperOnline;
   $('#cast-entry-title').textContent=active?(cast.title||(castPresentation?.id===cast.id?castPresentation.title:'')||'Play on TV'):'Play on TV';
-  $('#cast-entry-status').textContent=active?(!helperOnline?reconnectText:cast.state==='playing'?'Playing on TV':cast.state==='paused'?'Paused':cast.message||'Preparing movie…'):'Find a movie to watch';
+  $('#cast-entry-status').textContent=active?(!helperOnline?reconnectText:cast.delivery?.slow?'Slow stream':cast.state==='playing'?'Playing on TV':cast.state==='paused'?'Paused':cast.message||'Preparing movie…'):'Find a movie to watch';
   if(sheetKind!=='cast'||!sheet.open)return;
   if(castScreen==='episodes'&&guide){renderEpisodes();return;}
   if(!active&&castScreen==='player'&&(cast.state==='ended'||(cast.state==='stopped'&&cast.id===castReadySession))&&castSeries(cast)&&!catalogUI.startBusy){openEpisodes(castSeries(cast));return;}
@@ -126,8 +178,7 @@ window.renderCast=function(){
   if(castScreen==='link'){
     if(!$('#cast-form')){
       $('#sheet-title').textContent='Use a video link';castSheetSignature='link';catalogUI.signature='';
-      $('#sheet-body').innerHTML='<button id="catalog-return" class="catalog-back"><img src="/icons/arrow-left.svg" alt="">Back to movies</button><p class="cast-intro">Paste the page link for the video you want to watch.</p><form id="cast-form" novalidate><label for="movie-link">Video link</label><input id="movie-link" name="movie" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="4096" value="'+esc(movieDraft)+'">'+qualitySummary('movie-quality')+'<p id="cast-form-message" class="help" role="status"></p><button id="cast-start" class="primary wide" type="submit"><img src="/icons/play.svg" alt="">Play on TV</button></form><p class="cast-footnote">'+(nativePlayback?'Keep your phone on the same Wi-Fi as the TV.':'Keep the remote server awake while watching.')+'</p>';
-      $('#catalog-return').onclick=()=>{castScreen='catalog';castSheetSignature='';window.renderCast();};
+      $('#sheet-body').innerHTML='<p class="cast-intro">Paste the page link for the video you want to watch.</p><form id="cast-form" novalidate><label for="movie-link">Video link</label><input id="movie-link" name="movie" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="4096" value="'+esc(movieDraft)+'">'+qualitySummary('movie-quality')+'<p id="cast-form-message" class="help" role="status"></p><button id="cast-start" class="primary wide" type="submit"><img src="/icons/play.svg" alt="">Play on TV</button></form><p class="cast-footnote">'+(nativePlayback?'Keep your phone on the same Wi-Fi as the TV.':'Keep the remote server awake while watching.')+'</p>';
       $('#movie-link').oninput=event=>{movieDraft=event.target.value;};
       $('#cast-form').onsubmit=async event=>{
         event.preventDefault();if(castSubmitting)return;castSubmitting=true;movieDraft=$('#movie-link').value;
@@ -151,6 +202,12 @@ window.renderCast=function(){
         <section id="cast-opening" class="cast-opening" aria-labelledby="cast-opening-title" hidden><div id="cast-opening-art" class="cast-opening-art"></div><h3 id="cast-opening-title"></h3><p id="cast-opening-meta"></p><div id="cast-opening-status-slot"></div><div id="cast-opening-progress" class="cast-opening-progress" role="progressbar" aria-label="Preparing video"><span></span></div><p id="cast-opening-help"></p></section>
         <section id="cast-player-identity" class="cast-player-identity" aria-labelledby="cast-title"><div id="cast-player-art" class="cast-player-art" aria-hidden="true"></div><div class="cast-player-copy"><h3 id="cast-title"></h3><p id="cast-player-meta"></p><p id="cast-player-device"></p></div></section>
         <p id="cast-status" class="cast-status" role="status"></p>
+        <div id="cast-refill" hidden>
+          <div><span>Refilling video buffer</span><strong id="refill-time"></strong></div>
+          <progress aria-label="Video buffer" max="20" value="0"></progress>
+          <span id="refill-info"></span>
+        </div>
+        ${deliveryDetails()}
         <div id="cast-timeline"><label class="sr-only" for="cast-seek">Movie position</label><input id="cast-seek" type="range" min="0" max="1" step="1" value="0"><div class="cast-times"><output id="cast-elapsed" for="cast-seek" aria-live="off">0:00</output><span id="cast-duration">0:00</span></div>
           <div class="cast-transport" role="group" aria-label="Playback controls"><button id="cast-rewind" aria-label="Back 10 seconds"><img src="/icons/cinema-back-ten.svg" alt=""></button><button id="cast-toggle" class="primary" aria-label="Pause movie"><img src="/icons/cinema-pause.svg" alt=""></button><button id="cast-forward" aria-label="Forward 10 seconds"><img src="/icons/cinema-forward-ten.svg" alt=""></button></div>
           <div id="cast-episodes" class="episode-actions" hidden><button id="cast-guide"><img src="/icons/cinema-list.svg" alt="">Episodes</button><button id="cast-next">Next episode<img src="/icons/cinema-chevron-right.svg" alt=""></button></div>
@@ -186,12 +243,22 @@ window.renderCast=function(){
   if($('#cast-status').parentElement!==statusHost){if(opening)statusHost.append($('#cast-status'));else $('#cast-player-identity').after($('#cast-status'));}
   $('#cast-episodes').hidden=opening||!castSeries(cast);
   $('#cast-next').disabled=!ready||cast.busy||!helperOnline;
+  const refill=helperOnline&&cast.refill;
+  $('#cast-refill').hidden=!refill;
+  if(refill){
+    const bar=$('#cast-refill progress');
+    bar.max=refill.target;bar.value=refill.ahead;
+    $('#refill-time').textContent=Math.floor(refill.ahead)+'s / '+Math.ceil(refill.target)+'s';
+    $('#refill-info').textContent=[Number.isFinite(cast.delivery?.mbps)?cast.delivery.mbps.toFixed(1)+' Mbps':'',
+      moviePlaybackLabels[cast.provider],cast.quality?cast.quality+'p':''].filter(Boolean).join('   ');
+  }
+  updateDelivery($('.cast-playing .delivery'),cast.delivery,cast);
   if(opening)renderCastOpening(cast);else renderPlayerIdentity(cast);
   if($('#cast-progress-warning')){$('#cast-progress-warning').textContent=snapshot.library?.warning||'';$('#cast-progress-warning').hidden=!snapshot.library?.warning;}
   const pending=castPendingAction?.id===cast.id?castPendingAction:null;
   const pendingMessage=pending?({server:'Preparing '+moviePlaybackLabels[pending.provider]+'…',pause:'Pausing…',play:'Resuming…',seek:'Seeking to '+castTime(pending.position)+'…',subtitle:'Changing subtitles…',quality:'Preparing '+pending.quality+'p video…',stop:'Stopping playback…'})[pending.action]:'';
   const refilling=cast.state==='paused'&&Boolean(cast.message);
-  const statusMessage=!helperOnline?reconnectText:pendingMessage||(cast.switchingTo?'Preparing '+moviePlaybackLabels[cast.switchingTo]+'…':'')||cast.transitionError||((refilling||cast.busy)&&cast.message?cast.message:cast.state==='playing'?'Playing':cast.state==='paused'?'Paused':cast.message||'Preparing movie…');
+  const statusMessage=!helperOnline?reconnectText:pendingMessage||(!cast.busy&&!cast.transitionError&&cast.state==='playing'&&cast.delivery?.slow?'Video may pause while the buffer refills':'')||(refill&&cast.message==='Buffering video…'?'Slow stream':cast.switchingTo?'Preparing '+moviePlaybackLabels[cast.switchingTo]+'…':'')||cast.transitionError||((refilling||cast.busy)&&cast.message?cast.message:cast.state==='playing'?'Playing':cast.state==='paused'?'Paused':cast.message||'Preparing movie…');
   if($('#cast-status').textContent!==statusMessage)$('#cast-status').textContent=statusMessage;
   $('#cast-status').classList.toggle('sr-only',!opening&&statusMessage==='Playing');
   $('#cast-status').classList.toggle('cast-loading',Boolean((!ready||pending||cast.busy||refilling)&&helperOnline&&!opening));

@@ -131,6 +131,7 @@ export async function browserBytes(frame,url,limit=16000000,timeout=30000,idleMs
   try{value=await frame.evaluate(async({url,limit,timeout,idleMs})=>{
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
     const media=limit===16000000;
+    let received=0,retries=0,retryBytes=0;
     let stalled,part,size=0,status=null,expected=null,etag,canResume=false;
     const chunks=[];
     const progress=()=>{
@@ -146,6 +147,7 @@ export async function browserBytes(frame,url,limit=16000000,timeout=30000,idleMs
         progress();
         const offset=canResume?size:0;
         try{
+          if(n)retries++;
           const headers=n?{Range:'bytes='+offset+'-'}:{};
           const r=await fetch(url,{signal:part.signal,headers});
           status=r.status;
@@ -167,7 +169,7 @@ export async function browserBytes(frame,url,limit=16000000,timeout=30000,idleMs
           const reader=r.body.getReader();
           while(true){
             const {done,value}=await reader.read();if(done)break;
-            progress();size+=value.length;
+            progress();size+=value.length;received+=value.length;if(n)retryBytes+=value.length;
             if(size>limit){await reader.cancel();throw Error('too-large');}
             chunks.push(value);
           }
@@ -187,14 +189,16 @@ export async function browserBytes(frame,url,limit=16000000,timeout=30000,idleMs
           clearTimeout(stalled);controller.signal.removeEventListener('abort',stop);
         }
       }
-      return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(new Blob(chunks));});
-    }catch(error){const kind=controller.signal.aborted||part?.signal.aborted?'timeout':error.message==='too-large'?'too-large':error.message==='http'?'http':'network';throw Error('Source read details '+JSON.stringify({kind,status,bytesRead:size,expectedBytes:expected}));}
+      return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({payload:reader.result.split(',')[1],received,retries,retryBytes});reader.onerror=reject;reader.readAsDataURL(new Blob(chunks));});
+    }catch(error){const kind=controller.signal.aborted||part?.signal.aborted?'timeout':error.message==='too-large'?'too-large':error.message==='http'?'http':'network';throw Error('Source read details '+JSON.stringify({kind,status,bytesRead:size,expectedBytes:expected,received,retries,retryBytes}));}
     finally{clearTimeout(timer);clearTimeout(stalled);}
   },{url,limit,timeout,idleMs});}
   catch(error){let details;try{details=JSON.parse(error.message.match(/Source read details (\{[^\n]+\})/)[1]);}catch{details={kind:/closed|detached|context.*destroyed/i.test(error.message)?'frame-closed':'network'};}
-    const failure=Error(details.kind==='http'?'Source HTTP '+details.status:'Source read '+details.kind);failure.sourceKind=details.kind;failure.sourceStatus=details.kind==='http'?details.status:null;failure.sourceResponseStatus=details.status;failure.sourceBytesRead=details.bytesRead;failure.sourceExpectedBytes=details.expectedBytes;throw failure;
+    const failure=Error(details.kind==='http'?'Source HTTP '+details.status:'Source read '+details.kind);failure.sourceKind=details.kind;failure.sourceStatus=details.kind==='http'?details.status:null;failure.sourceResponseStatus=details.status;failure.sourceBytesRead=details.bytesRead;failure.transfer=details;failure.sourceExpectedBytes=details.expectedBytes;throw failure;
   }
-  return Buffer.from(value,'base64');
+  const bytes=Buffer.from(value.payload??value,'base64');
+  if(value.payload!=null)Object.defineProperty(bytes,'transfer',{value:{received:value.received,retries:value.retries,retryBytes:value.retryBytes}});
+  return bytes;
 }
 export async function chooseMovieQuality(page,height){
   if(![360,480,720,1080].includes(height))throw new RemoteError('Choose a supported video quality.');
@@ -249,7 +253,7 @@ export class MovieSource{
       }
       ahead=Math.min(ahead,end-position);
     }
-    return {ahead,slow:slow&&ahead<12};
+    return {ahead,slow:slow&&ahead<=20};
   }
   // Limit both the time and estimated byte footprint of each lookahead.
   windowSize(track,index,seconds){
@@ -589,7 +593,17 @@ export class MovieSource{
   }
   async fetchSegment(url,limit=16000000){
     for(let attempt=0;attempt<3;attempt++){
-      try{return await this.fetchBytes(this.frame,url,limit,attempt===0?12000:attempt===1?8500:18000);}catch(error){
+      const finish=limit===16000000&&this.beginMediaRead?.();
+      const account=(stats,used)=>{
+        if(finish)finish({received:stats?.received??used,used,retries:(stats?.retries||0)+(attempt?1:0),
+          retryBytes:attempt?(stats?.received??used):stats?.retryBytes||0});
+      };
+      try{
+        const bytes=await this.fetchBytes(this.frame,url,limit,attempt===0?12000:attempt===1?8500:18000);
+        account(bytes.transfer,bytes.length);
+        return bytes;
+      }catch(error){
+        account(error.transfer??{received:error.sourceBytesRead},0);
         const status=Number(error.message?.match(/Source HTTP (\d+)/)?.[1]);
         if(this.closed||(this.fastRetry&&attempt===1&&error.sourceKind==='timeout')||['too-large','frame-closed'].includes(error.sourceKind)||attempt===2||(status&&status<500&&![408,429].includes(status)))throw error;
         this.hadStartupRetry=true;
@@ -653,7 +667,7 @@ export class MovieSource{
     full.catch(()=>{this.earlyIndex=null;});
     await Promise.race([full,early]);
   }
-  async *trackStream(playlist,index){
+  async *trackStream(playlist,index,repair=null){
     if(playlist.init)yield await this.read(playlist.init);
     const audio=playlist===this.audioPlaylist;
     const limit=audio?2:3,budget=audio?5000000:36000000;
@@ -662,7 +676,7 @@ export class MovieSource{
     // Refill on each completion, independently of FFmpeg's consumption rate.
     // A slow segment never blocks unrelated reads or changes output order.
     const fill=()=>{
-      while(!stopped&&!this.closed&&active<limit&&next<segments.length&&next-head<64){
+      while(!stopped&&!this.closed&&!window.get(head)?.error&&active<limit&&next<segments.length&&next-head<64){
         if(next>head&&(bytes>=budget||segments[next].start-segments[head].start>=(this.lookahead||60)))break;
         const i=next++,slot={};window.set(i,slot);active++;
         slot.job=this.read(segments[i].url).catch(error=>{
@@ -690,7 +704,35 @@ export class MovieSource{
         const slot=window.get(head);
         await slot.job;
         if(this.closed)return;
-        if(slot.error)throw slot.error;
+        // A failed lookahead slot may already have been repaired by the
+        // refill worker. Rejoin that read before closing the TV's media pipe.
+        if(slot.error){
+          const status=slot.error.sourceStatus;
+          if(head===index||!slot.error.retryable||(status&&status<500&&![408,429].includes(status)))throw slot.error;
+          // A transient upstream failure must not destroy FFmpeg and all
+          // processed output just because the receiver hasn't paused yet.
+          // Keep the missing chunk first in line. Bound retries and stop
+          // scheduling work if this relay was replaced during a read.
+          const started=performance.now();
+          if(repair)repair.pending++;
+          try{
+            for(let attempt=0;;attempt++){
+              if(this.closed||repair&&!repair.active())return;
+              try{slot.data=await this.read(segments[head].url);break;}
+              catch(error){
+                const code=error.sourceStatus;
+                if(!error.retryable||(code&&code<500&&![408,429].includes(code))||
+                   (!this.refilling&&!repair)||attempt>=3||performance.now()-started>=90000)throw error;
+                if(repair){
+                  if(!repair.active())return;
+                  await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));
+                }
+              }
+            }
+          }finally{if(repair)repair.pending--;}
+          bytes+=slot.data.length;
+          if(this.closed)return;
+        }
         window.delete(head++);bytes-=slot.data.length;
         if(!audio)this.aheadSeconds=Math.max(0,(this.aheadSeconds||0)-Math.round(segments[head-1].duration||0));
         fill();

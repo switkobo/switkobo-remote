@@ -18,6 +18,7 @@ import {MovieCatalog} from './catalog.mjs';
 import {WatchLibrary} from './watch-library.mjs';
 import {SubtitleStore,SubtitleService} from './subtitles.mjs';
 import {UpdatePush} from './push.mjs';
+import {UsageLog} from './usage-log.mjs';
 import {PlaybackJournal} from './playback-journal.mjs';
 import {TVRemote} from './tv-router.mjs';
 import {YoutubeRemote,youtubeSettings} from './youtube.mjs';
@@ -113,6 +114,13 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
         if (!safeEqual(supplied,'Bearer '+store.data.accessKey)) throw new RemoteError('Open the private link shown on your PC to unlock this remote.',401);
         if (req.method === 'GET' && url.pathname === '/api/state') return isReady()?send(res,200,{...state(),installation:{secure:Boolean(tlsOptions),httpsPort:secureConfig?.port||null}}):send(res,503,{error:'The helper is finishing startup. Try again in a moment.'});
         if(req.method==='GET'&&url.pathname==='/api/push/config'){if(!push)throw new RemoteError('Restart the PC helper after watching to enable update notifications.',503);return send(res,200,push.config());}
+        if(req.method==='GET'&&url.pathname==='/api/playback-report'){
+          return send(res,200,{sessions:cast?.journal?.report()??[]});
+        }
+        if(req.method==='GET'&&url.pathname==='/api/usage'){
+          if(!cast?.usage)throw new RemoteError('Usage tracking is unavailable on this server.',503);
+          return send(res,200,cast.usage.report(url.searchParams.get('period'),url.searchParams.get('date')));
+        }
         if(req.method==='GET'&&url.pathname==='/api/library'){if(!library)throw new RemoteError('Restart the PC helper to enable viewing history.',503);for(const e of library.entries.values())catalog?.remember?.(e.media);return send(res,200,library.snapshot());}
         if (req.method !== 'POST') throw new RemoteError('This request method is not supported.',405);
         const now=Date.now(), address=req.socket.remoteAddress;
@@ -320,7 +328,7 @@ export async function start() {
   }
   const uploads=new VideoUploads(directory),catalog=new MovieCatalog({directory}),library=new WatchLibrary(directory),subtitleStore=new SubtitleStore(directory,{envFile:path.join(here,'.env')}),subtitles=new SubtitleService(subtitleStore);
   let push=null;try{push=new UpdatePush(directory);}catch{console.warn('Update notifications are unavailable. Check notifications.json in the private helper data folder.');}
-  const cast=new CastManager({store,port,addresses,catalog,library,subtitleStore,journal:new PlaybackJournal(directory),mediaKey:key=>helper.tv.key(key)});
+  const cast=new CastManager({store,port,addresses,catalog,library,subtitleStore,usage:new UsageLog(directory),journal:new PlaybackJournal(directory),mediaKey:key=>helper.tv.key(key)});
   catalog.playing=()=>cast.active();
   const youtube=new YoutubeRemote(store),servers=[];let ready=false,networkTimer=null,closing=false;
   const mdns=process.platform==='android'||process.env.PREFIX?.includes('/com.termux/')?advertise():null;

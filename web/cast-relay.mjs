@@ -86,7 +86,7 @@ export function processedBuffer(input,{burst=12,seconds=30,maxBytes=32*1024*1024
 // Only pad FFmpeg's 188-byte transport stream between complete packets.
 // PID 0x1fff carries no media or timestamps. Never queue padding behind
 // a slow receiver, pad startup, or conceal an indefinite source outage.
-export function transportGuard({now=Date.now}={}){
+export function transportGuard({now=Date.now,refilling=()=>false}={}){
  const padding=Buffer.alloc(188,0xff);padding.set([0x47,0x1f,0xff,0x10]);
  let last=null,offset=0,valid=true,timer;
  const guard=new Transform({
@@ -100,7 +100,7 @@ export function transportGuard({now=Date.now}={}){
  guard.pad=()=>{
    if(!valid||offset||last===null||guard.destroyed||guard.writableEnded||guard.readableLength||!guard.readableFlowing)return;
    const gap=now()-last;
-   if(gap>=2000&&gap<=60000)guard.push(padding);
+   if(gap>=2000&&(gap<=60000||gap<=95000&&refilling()))guard.push(padding);
  };
  timer=setInterval(guard.pad,1000);timer.unref();
  return guard;
@@ -117,7 +117,8 @@ export function createMediaRelay({source,index,offset,subtitleDirectory,spawnPro
  const encoding=subtitleDirectory?['-vf','subtitles=captions.srt','-c:v','libx264','-preset','ultrafast','-tune','zerolatency','-crf','23','-c:a','copy']:['-c','copy'];
  const child=spawnProcess(ffmpeg,['-hide_banner','-loglevel','error',...(source.localFile?['-nostdin','-protocol_whitelist','file','-f','mov','-enable_drefs','0',...rate,'-readrate_initial_burst',String(initialBurst),'-ss',String(offset),'-i',source.localFile]:['-protocol_whitelist','pipe',...inputOptions(source.playlist),'-i','pipe:0']),...(audio?['-isync','0',...inputOptions(audio),'-i','pipe:3']:[]),'-map','0:v:0','-map',audio?'1:a:0':source.localFile?'0:a:0?':'0:a:0',...encoding,'-avoid_negative_ts','make_zero','-muxdelay','0','-flush_packets','1','-f','mpegts','pipe:1'],{windowsHide:true,cwd:subtitleDirectory||undefined,stdio:audio?['pipe','pipe','pipe','pipe']:['pipe','pipe','pipe']});
  const reserve=subtitleDirectory?processedBuffer(child.stdout,{burst:initialBurst}):null;
- const output=reserve?.output||child.stdout,inputs=[];let closed=false,settled=false,resolveReady,rejectReady,reason='converter-failed',stderrTail='';
+ const output=reserve?.output||child.stdout,inputs=[];
+ const repair={pending:0,active:()=>!closed};let closed=false,settled=false,resolveReady,rejectReady,reason='converter-failed',stderrTail='';
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
  const failure=()=>new RemoteError('The replacement video could not be prepared. Try again or choose a lower video quality.');
  const diagnostic=event=>{try{onDiagnostic(event);}catch{}};
@@ -132,7 +133,7 @@ export function createMediaRelay({source,index,offset,subtitleDirectory,spawnPro
  child.on('error',()=>{reason='converter-unavailable';close(new RemoteError(process.platform==='android'?'FFmpeg is unavailable in Termux on the Pixel.':'The playback converter is unavailable. Run Setup Playback.cmd on your PC.'));});
  child.on('exit',code=>{if(!closed&&(code!==0||!settled)){diagnostic({event:'converter-exit',code:Number.isInteger(code)?code:null});close(failure());}});
  output.on('error',()=>close(failure()));output.on('readable',available);output.on('end',ended);
- const feed=(playlist,start,destination)=>{const stream=Readable.from(source.trackStream(playlist,start));inputs.push(stream);void pipeline(stream,destination).catch(error=>{if(!closed){reason=error.sourceStatus?'source-http-failed':'source-pipe-failed';diagnostic({event:reason,status:error.sourceStatus});close(failure());}});};
+ const feed=(playlist,start,destination)=>{const stream=Readable.from(source.trackStream(playlist,start,repair));inputs.push(stream);void pipeline(stream,destination).catch(error=>{if(!closed){reason=error.sourceStatus?'source-http-failed':'source-pipe-failed';diagnostic({event:reason,status:error.sourceStatus});close(failure());}});};
  if(!source.localFile)feed(source.playlist,index,child.stdin);else child.stdin.end();if(audio)feed(audio,audioIndex,child.stdio[3]);
- return {child,output,ready,close,reserve,get closed(){return closed;}};
+ return {child,output,ready,close,reserve,get repairing(){return repair.pending>0;},get closed(){return closed;}};
 }

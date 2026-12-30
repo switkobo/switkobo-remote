@@ -1,3 +1,4 @@
+import {DeliveryMeter,mediaRate} from './delivery-meter.mjs';
 import {QualityPolicy} from './quality-policy.mjs';
 import {PlayerPreview,ProviderRace,routes} from './provider-race.mjs';
 import {spawn} from 'node:child_process';
@@ -91,14 +92,38 @@ async function removeCaptions(directory){
     catch{await new Promise(resolve=>setTimeout(resolve,200));}
   }
 }
+// Predict starvation using continuous cached video at the TV playhead.
+// A healthy short queue, a seek, or one noisy sample is not enough.
+export function anticipate(previous,{position,ahead,now,risk,slowPolls}){
+  const elapsed=previous?(now-previous.now)/1000:0;
+  const advanced=position-previous?.position;
+  const continuous=elapsed>0&&elapsed<=5&&advanced>0&&advanced<=elapsed+2;
+  const falling=continuous&&previous.ahead-ahead>=advanced*.65;
+  const drain=falling?previous.drain+advanced:0;
+  const warning=ahead<=20&&(risk||drain>=4);
+  const pause=warning&&(ahead<=4||ahead<=12&&(slowPolls>=1||drain>=4)||ahead<=15&&risk&&drain>=5);
+  return {position,ahead,now,drain,warning,pause};
+}
 export class CastManager{
-  constructor({store,port=48765,addresses=[],sourceFactory=()=>new MovieSource(),playerFactory=address=>new TVPlayer(address,{brand:store.data.profile?.brand}),adapter=address=>wakeTargets(address).map(t=>t.local).find(a=>addresses.includes(a)),spawnProcess=spawn,relayFactory=createMediaRelay,mediaKey=null,library=null,subtitleStore=null,journal=null,catalog=null}={}){
-    this.catalog=catalog;this.speeds=new Map();
+  constructor({store,port=48765,addresses=[],sourceFactory=()=>new MovieSource(),playerFactory=address=>new TVPlayer(address,{brand:store.data.profile?.brand}),adapter=address=>wakeTargets(address).map(t=>t.local).find(a=>addresses.includes(a)),spawnProcess=spawn,relayFactory=createMediaRelay,mediaKey=null,library=null,subtitleStore=null,journal=null,usage=null,catalog=null}={}){
+    this.usage=usage;this.catalog=catalog;this.speeds=new Map();
     Object.assign(this,{store,port,addresses,sourceFactory,playerFactory,adapter,spawnProcess,relayFactory,mediaKey,library,subtitleStore,journal});this.data=idle();this.connections=new Set();this.generation=0;
+  }
+  delivery(){
+    if(!this.meter)return null;
+    const view=this.rendition||this.source;
+    const sample=this.meter.sample(this.source);
+    const rate=sample.measured?mediaRate(view,this.data.position):null;
+    const ready=[...this.connections].at(-1)?.relay?.reserve?.seconds||0;
+    const behind=rate>0&&sample.mbps<rate*.9&&ready<12;
+    const ahead=view?.aheadSeconds;
+    const low=Number.isFinite(ahead)&&ahead<(this.data.quality>720?18:10);
+    const slow=this.data.state!=='paused'&&low&&(behind||sample.stalled||this.slowPolls>=2);
+    return {...this.meter.usage(),mbps:sample.mbps??null,slow:Boolean(slow||this.data.state==='playing'&&this.forecast?.warning),stalled:Boolean(sample.stalled),behind};
   }
   snapshot(){const m=this.watch;const attempt=this.data.attempt;
     const reserve=[...this.connections].at(-1)?.relay?.reserve??this.warmRelay?.reserve;
-    return {...this.data,processedAhead:reserve?.seconds??null,processedBytes:reserve?.bytes??0,automatic:Boolean(this.race),servers:this.race?.results,bufferAhead:(this.rendition||this.source)?.aheadSeconds??null,...(attempt?{attempt:{name:attempt.name,index:attempt.index,total:attempt.total,seconds:Math.floor((Date.now()-attempt.started)/1000)}}:{}),qualities:[...new Set([...(this.source?.qualities||[]),this.data.quality].filter(h=>Number.isInteger(h)&&h>0&&h<=2160))].sort((a,b)=>a-b),diagnostics:this.trace?.snapshot()||null,historyKey:m?.key||null,provider:m?.provider||null,requestedQuality:this.requestedQuality,artwork:m?{source:m.source,poster:Boolean(m.posterURL),episodeTitle:m.episodeTitle}:null,subtitleMedia:m?{id:m.id,type:m.type,title:m.title||this.data.title,year:m.year,season:m.season,episode:m.episode}:null,subtitles:this.data.subtitles.map(s=>({...s}))};}
+    return {...this.data,delivery:this.delivery(),processedAhead:reserve?.seconds??null,processedBytes:reserve?.bytes??0,refill:this.refillStatus(),automatic:Boolean(this.autoServers),servers:this.race?.results,bufferAhead:(this.rendition||this.source)?.aheadSeconds??null,...(attempt?{attempt:{name:attempt.name,index:attempt.index,total:attempt.total,seconds:Math.floor((Date.now()-attempt.started)/1000)}}:{}),qualities:[...new Set([...(this.source?.qualities||[]),this.data.quality].filter(h=>Number.isInteger(h)&&h>0&&h<=2160))].sort((a,b)=>a-b),diagnostics:this.trace?.snapshot()||null,historyKey:m?.key||null,provider:m?.provider||null,requestedQuality:this.requestedQuality,artwork:m?{source:m.source,poster:Boolean(m.posterURL),episodeTitle:m.episodeTitle}:null,subtitleMedia:m?{id:m.id,type:m.type,title:m.title||this.data.title,year:m.year,season:m.season,episode:m.episode}:null,subtitles:this.data.subtitles.map(s=>({...s}))};}
   subtitleKey(){return this.watch?.key||'session:'+this.data.id;}
   requireSession(id){if(!this.active()||id!==this.data.id||!this.source)throw new RemoteError('This playback session has ended. Open the current movie again.',409);}
   syncSubtitles(){this.data.subtitles=this.source.subtitles.map(({id,label,origin='source',language='',release=''})=>({id,label,origin,language,release}));}
@@ -157,9 +182,12 @@ export class CastManager{
     if(!preview)this.preview?.close();
     this.preview=null;
     this.recoveries=0;this.slowPolls=0;this.nextAdapt=0;this.pauseAfterLoad=false;
-    this.hold=null;this.nextHold=0;this.nextFallback=0;
-    this.stableFrom=null;this.nextUpgrade=0;this.fallbackPage=null;
+    this.autoServers=Boolean(media?.title&&input.manual!==true&&!localSource);
+    this.forecast=null;this.lowerJob=null;this.emergencyAfter=0;this.hold=null;this.nextHold=0;this.nextFallback=0;
+    this.stableFrom=null;this.nextUpgrade=0;
+    this.meter=localSource?null:new DeliveryMeter(undefined,this.usage);
     this.trace=new PlaybackTrace();this.transition=null;this.rendition=null;this.abort=new AbortController();this.race=media?.title&&input.manual!==true?new ProviderRace(this,media,quality,preview):null;this.source=this.race?null:localSource||this.sourceFactory();this.player=this.playerFactory(address);this.address=address;this.local=local;
+    if(this.source){this.meter?.attach(this.source,media?.provider);this.meter?.select(this.source);}
     this.data={...idle(),id,qualityMode:auto?'auto':'manual',deviceVideo:Boolean(localSource),state:'loading',message:'Opening video…',subtitleStatus:'loading',busy:true};
     this.recoveryStart=Boolean(media&&input.manual===true&&input.recover===true&&quality===720);
     this.policy=new QualityPolicy();this.adjusting=false;this.requestedQuality=quality;this.controlRequests=[];this.completedMediaBytes=0;this.lastDiagnosticWrite=0;this.auditControl('start',actor);
@@ -167,7 +195,7 @@ export class CastManager{
   }
   async prepare(url,generation,quality){
     if(this.race){
-      this.data.message='Finding the fastest stream…';
+      this.data.message='Checking available servers…';
       await this.race.run();
     }else{
       const source=this.source,trace=this.trace,signal=this.abort.signal;
@@ -193,11 +221,9 @@ export class CastManager{
     this.data.autoOptions=[1080,2160].filter(h=>source.renditions?.has(720)&&source.renditions.has(h));
     this.data.canAdapt=Boolean((this.race||this.recoveryStart)&&(source.renditions?.has(480)||source.renditions?.has(360))&&source.renditions.has(720));
     if(this.recoveryStart)this.data.fellBack=source.quality<quality;
-    this.data.adaptive=this.data.canAdapt&&quality===720&&(this.data.qualityMode==='auto'||this.recoveryStart||Boolean(this.race));
+    this.data.adaptive=this.data.canAdapt&&quality===720&&(this.data.qualityMode==='auto'||this.recoveryStart);
     this.data.qualityMode=this.data.adaptive?'auto':this.data.qualityMode;
     const media=this.watch;
-    this.fallbackPage=media&&['cinejoy','movy','shuttletv'].includes(media.provider)
-      ?routes(media,this.catalog)[media.provider==='cinejoy'?'movy':'cinejoy']():null;
     const trace=this.trace;
     const preferences=this.subtitleStore?.get(this.subtitleKey());
     // A track carried between providers exists only for that session.
@@ -237,7 +263,7 @@ export class CastManager{
   upgradeTarget(pressure){
     const position=this.data.position;
     if(this.data.qualityMode!=='auto'||!this.data.quality||!this.source?.prepareQuality||!pressure||
-       pressure.slow||pressure.ahead<16||!this.connections.size||this.data.duration-position<60){
+       pressure.slow||this.delivery()?.behind||pressure.ahead<16||!this.connections.size||this.data.duration-position<60){
       this.stableFrom=null;return null;
     }
     // Count seconds actually played. Pauses, seeks and a full buffer on a
@@ -352,7 +378,7 @@ export class CastManager{
     }
     try{
       if(generation!==this.generation)return;
-      const expectedTransport=kind==='adaptive'?'PLAYING':kind==='recovery'?'STOPPED':kind==='failover'?'PAUSED_PLAYBACK':kind==='server'?(previousState==='paused'?'PAUSED_PLAYBACK':'PLAYING'):undefined;
+      const expectedTransport=kind==='adaptive'?'PLAYING':kind==='recovery'?'STOPPED':(kind==='failover'||kind==='refill')?'PAUSED_PLAYBACK':kind==='server'?(previousState==='paused'?'PAUSED_PLAYBACK':'PLAYING'):undefined;
       await this.player.load({uri,title:this.data.title,duration:this.data.duration-offset,caption:null,previousURI,expectedTransport,isCurrent:()=>generation===this.generation,onReady:()=>{
         if(generation!==this.generation)throw new RemoteError('This playback session has ended.',409);
         if(relay.closed)throw new RemoteError('The replacement converter stopped before the video was ready.');
@@ -360,9 +386,14 @@ export class CastManager{
         this.stopStreams();
         if(kind==='failover'){
           const previous=this.source;this.race?.close();this.race=null;this.policy=new QualityPolicy();
-          this.source=source;this.watch=this.hold.media;this.hold.candidate=null;
+          this.source=source;this.meter?.select(source);this.watch=this.hold.media;this.hold.candidate=null;
           this.data.playbackProvider=this.watch.provider;
-          this.fallbackPage=null;this.progressFloor=Math.max(this.progressFloor,previousPosition);
+          const levels=source.renditions;
+          this.data.autoOptions=[1080,2160].filter(h=>levels?.has(720)&&levels.has(h));
+          this.data.canAdapt=Boolean(levels?.has(720)&&(levels.has(480)||levels.has(360)));
+          if(!this.data.autoOptions.includes(this.data.autoCeiling))this.data.autoCeiling=720;
+          this.data.adaptive=this.data.qualityMode==='auto'&&(this.data.canAdapt||this.data.autoCeiling>720);
+          this.progressFloor=Math.max(this.progressFloor,previousPosition);
           this.trace.event({event:'alternate-server'});void previous.close().catch(()=>{});
         }
         this.clearHold();
@@ -404,7 +435,7 @@ export class CastManager{
     const policy=this.policy;
     if(!this.data.adaptive||this.adjusting||!policy)return;
     const quality=this.data.quality,now=Date.now(),source=this.rendition||this.source;
-    const target=policy.sample({now,quality,position:this.data.position,ceiling:this.data.autoCeiling,has1080:this.data.autoOptions?.includes(1080),
+    const target=policy.sample({now,quality,behind:this.data.qualityMode==='auto'&&this.delivery()?.behind,position:this.data.position,ceiling:this.data.autoCeiling,has1080:this.data.autoOptions?.includes(1080),
       lower:this.source.renditions?.has(480)?480:this.source.renditions?.has(360)?360:null,ahead:source.aheadSeconds,
       retries:this.trace.fetches.retries,playing:this.data.state==='playing',
       remaining:this.data.duration-this.data.position});
@@ -449,9 +480,42 @@ export class CastManager{
     return fetches.failures>0||events.some(e=>['converter-failed','converter-exit','invalid-media','invalid-timestamps','source-pipe-failed','source-http-failed','media-rejected-range'].includes(e.event))||
       events.filter(e=>e.event==='media-disconnected').length>=2;
   }
+  refillStatus(){
+    const hold=this.hold;
+    if(!hold||this.data.state!=='paused')return null;
+    const ahead=this.rendition.pressure(hold.position).ahead;
+    const target=Math.max(1,Math.min(20,this.data.duration-hold.position-.1));
+    return {ahead:Math.max(0,Math.min(target,ahead)),target};
+  }
+  // A prepared rendition stays on the current provider. Never commit after
+  // a seek, a user pause, a different TV input or a recovered original.
+  prepareLower(position){
+    const height=this.lowerQuality();
+    if(!height||this.lowerJob||this.adjusting||Date.now()<this.nextAdapt)return;
+    const token=this.uri,source=this.source;
+    const task=this.lowerJob={token,height,position};
+    this.nextAdapt=Date.now()+30000;
+    void (async()=>{
+      try{
+        const next=await this.prepareAutomaticQuality(height,position);
+        if(this.lowerJob!==task||token!==this.uri)return;
+        await this.buildReserve(next,position,25);
+        if(this.lowerJob===task&&source===this.source&&token===this.uri)task.next=next;
+      }catch{ /* Leave the original stream connected. */ }
+      finally{if(!task.next&&this.lowerJob===task)this.lowerJob=null;}
+    })();
+  }
+  fallbackRoutes(){
+    if(!this.autoServers||!this.watch)return [];
+    const pages=routes(this.watch,this.catalog);
+    return ['cinejoy','movy','shuttletv'].filter(name=>name!==this.watch.provider)
+      .sort((a,b)=>(this.speeds.get(a)??30000)-(this.speeds.get(b)??30000))
+      .map(name=>pages[name]());
+  }
   clearHold(){
-    const hold=this.hold;this.hold=null;
+    const hold=this.hold;this.hold=null;this.lowerJob=null;this.forecast=null;
     if(hold?.candidate)void hold.candidate.close().catch(()=>{});
+    if(hold?.view)hold.view.refilling=false;
     if(hold)this.data.message='';
   }
   async pauseForBuffer(generation){
@@ -461,26 +525,29 @@ export class CastManager{
       if(generation!==this.generation||paused.uri!==this.uri)return;
       if(Number.isFinite(paused.time))this.data.position=this.offset+paused.time;
       const position=this.data.position;
-      this.hold={started:Date.now(),position};
+      this.hold={started:Date.now(),position,pages:this.fallbackRoutes(),view:this.rendition};
+      this.rendition.refilling=true;
+      if(this.watch?.provider)this.speeds.set(this.watch.provider,90000);
       Object.assign(this.data,{state:'paused',message:'Buffering video…',transitionError:''});
-      this.trace.event({event:'buffer-pause'});this.observeProgress(true);
+      this.trace.event({event:'buffer-pause'});this.recordDiagnostics('buffer-pause',true);this.observeProgress(true);
       void this.buildReserve(this.rendition,position,30).catch(()=>{});
     }catch{ /* A receiver without Pause support keeps the original stream. */ }
     finally{if(generation===this.generation)this.data.busy=false;}
   }
   async prepareFallback(hold){
-    const page=this.fallbackPage,trace=this.trace,quality=this.data.quality;
-    this.nextFallback=Date.now()+120000;
+    const page=hold.pages.shift(),trace=this.trace,quality=this.data.quality||this.requestedQuality;
+    this.nextFallback=Date.now()+6000;
     const candidate=hold.candidate=this.sourceFactory();
     try{
       hold.media=watchMedia(this.watch,page);
       if(!hold.media||hold.media.key!==this.watch.key)return;
+      this.meter?.attach(candidate,hold.media.provider);
       await candidate.open(page,{signal:this.abort.signal,catalog:this.catalog,position:hold.position,quality:quality||480,keepTracks:true,
         playlistWaitMs:22000,onFetch:e=>trace.fetched(e),onDiagnostic:e=>trace.event(e)});
       if(this.hold!==hold||!Number.isFinite(candidate.playlist.duration)||Math.abs(candidate.playlist.duration-this.data.duration)>3||
          (this.data.qualityMode==='manual'&&quality!==candidate.quality))return;
       await this.buildReserve(candidate,hold.position,25);
-      if(this.hold===hold&&candidate.pressure(hold.position).ahead>=15)hold.ready=true;
+      if(this.hold===hold&&candidate.pressure(hold.position).ahead>=Math.min(20,this.data.duration-hold.position-.1))hold.ready=true;
     }catch{ /* Keep the original connection when the alternate is unavailable. */ }
     finally{
       if(!hold.ready&&hold.candidate===candidate){
@@ -493,20 +560,42 @@ export class CastManager{
     if(result.uri!==this.uri||result.transport!=='PAUSED_PLAYBACK'){
       this.clearHold();return;
     }
-    const {ahead}=this.rendition.pressure(hold.position);
-    if(ahead>=Math.min(20,this.data.duration-hold.position-0.1)&&this.connections.size){
+    const {ahead,target}=this.refillStatus();
+    if(ahead>=target&&this.connections.size){
       this.data.busy=true;
       try{
         const playing=await this.playback('play',generation);
         if(generation!==this.generation||playing.uri!==this.uri)return;
-        this.clearHold();this.data.state='playing';this.nextHold=Date.now()+10000;
+        this.clearHold();this.data.state='playing';this.nextHold=Date.now()+5000;
         this.slowPolls=0;this.trace.event({event:'buffer-resume'});
       }catch{
         if(generation===this.generation){this.clearHold();this.data.transitionError='Video buffered. Press Play to resume.';}
       }finally{if(generation===this.generation)this.data.busy=false;}
       return;
     }
-    if(elapsed>=6000&&this.fallbackPage&&Date.now()>=this.nextFallback&&!hold.candidate){
+    const task=this.lowerJob;
+    if(elapsed>=3000&&!task&&!hold.triedLower){
+      hold.triedLower=true;
+      this.prepareLower(hold.position);
+    }
+    const lower=task?.next;
+    const readyLower=lower&&task.token===this.uri&&this.data.qualityMode==='auto'&&
+      lower.pressure?.(hold.position).ahead>=target;
+    if(readyLower||(!this.connections.size&&ahead>=target&&elapsed>=3000)){
+      this.data.busy=true;
+      this.lowerJob=null;
+      try{
+        await this.loadAt(hold.position,this.data.subtitle,generation,this.data.subtitleDelay||0,'refill',readyLower?lower:this.rendition);
+        if(readyLower&&generation===this.generation){
+          this.data.fellBack=true;this.policy?.reset();this.nextUpgrade=Date.now()+90000;
+          this.trace.event({event:'quality-downshift'});
+        }
+      }catch(error){
+        if(generation===this.generation&&!error.preservePlayback)await this.fail(error,generation);
+      }finally{if(generation===this.generation)this.data.busy=false;}
+      return;
+    }
+    if(elapsed>=6000&&(!this.lowerJob||elapsed>=15000)&&hold.pages.length&&!hold.candidate&&Date.now()>=this.nextFallback){
       void this.prepareFallback(hold).catch(()=>{});
     }
     if(hold.ready){
@@ -524,9 +613,9 @@ export class CastManager{
       }finally{if(generation===this.generation)this.data.busy=false;}
       return;
     }
-    if(elapsed>55000){
+    if(elapsed>95000){
       this.clearHold();this.data.transitionError='The video source is still slow. Press Play to retry or choose another server.';
-    }else this.data.message=hold.candidate?'Checking another server…':'Buffering video…';
+    }else this.data.message=hold.candidate?'Checking another server…':this.lowerJob?'Preparing lower quality…':'Buffering video…';
   }
   async refresh(generation=this.generation){
     if(this.refreshing||this.data.busy||generation!==this.generation||!this.active())return;
@@ -549,21 +638,33 @@ export class CastManager{
         if(this.hold){await this.refill(generation,result);return;}
         const pressure=this.data.state==='playing'?this.rendition?.pressure?.(this.data.position):null;
         const managed=this.data.adaptive;
-        const slow=pressure?.slow,upgrade=managed?null:this.upgradeTarget(pressure);
+        const measured=pressure&&this.delivery();
+        const ahead=Math.max(pressure?.ahead??0,[...this.connections].at(-1)?.relay?.reserve?.seconds||0);
+        const risk=Boolean(pressure?.slow||measured?.behind||measured?.stalled||[...this.connections].at(-1)?.relay?.repairing);
+        this.forecast=pressure&&Number.isFinite(ahead)?anticipate(this.forecast,{
+          position:this.data.position,ahead,now:Date.now(),risk,slowPolls:this.slowPolls
+        }):null;
+        const slow=this.forecast?.warning;
+        const upgrade=managed?null:this.upgradeTarget(pressure);
         this.slowPolls=slow?this.slowPolls+1:0;
         if(slow){
-          this.starvedAt=Date.now();this.rendition.lookahead=Math.max(this.rendition.lookahead||0,120);
-          if(!managed&&this.slowPolls>=2&&Date.now()>=this.nextAdapt&&this.lowerQuality()&&
-             this.data.duration-this.data.position>30&&this.connections.size&&result.uri===this.uri){
-            this.job=this.adapt(generation,false);await this.job;
-          }else if(this.slowPolls>=2&&pressure.ahead<=10&&this.connections.size&&
-             result.uri===this.uri&&this.data.duration-this.data.position>20&&Date.now()>=this.nextHold){
+          this.starvedAt=Date.now();
+          this.rendition.lookahead=Math.max(this.rendition.lookahead||0,120);
+          const remaining=this.data.duration-this.data.position;
+          const connected=this.connections.size&&result.uri===this.uri;
+          if(connected&&remaining>ahead+3&&this.forecast.pause&&
+              (Date.now()>=this.nextHold||ahead<=4&&Date.now()>=this.emergencyAfter)){
+            this.emergencyAfter=Date.now()+6000;
             await this.pauseForBuffer(generation);
+          }else if(connected&&remaining>30&&ahead>12&&ahead<=20&&this.slowPolls>=2){
+            this.prepareLower(this.data.position);
           }
         }else if(upgrade&&result.uri===this.uri){
           this.job=this.adapt(generation,false,upgrade);await this.job;
         }
-        if(managed&&!this.hold&&this.data.state==='playing')this.considerQuality(generation);
+        if(!this.hold&&this.lowerJob&&(ahead>=20||this.lowerJob.token!==this.uri||
+            Math.abs(this.data.position-this.lowerJob.position)>24))this.lowerJob=null;
+        if(managed&&!slow&&!this.lowerJob&&!this.hold&&this.data.state==='playing')this.considerQuality(generation);
       }else if(this.startupFailed(result)){
         const position=this.data.position,duration=this.data.duration;
         const subtitleLabel=this.data.subtitles.find(s=>s.id===this.data.subtitle)?.label;
@@ -594,6 +695,7 @@ export class CastManager{
   async switchServer(provider,generation,current){
     const old=this.source,oldAbort=this.abort,oldUri=this.uri;
     const source=this.sourceFactory(),controller=new AbortController(),signal=controller.signal;
+    this.meter?.attach(source,provider);
     const cancel=()=>controller.abort();
     oldAbort.signal.addEventListener('abort',cancel,{once:true});
     const timer=setTimeout(cancel,65000);
@@ -633,7 +735,7 @@ export class CastManager{
       if(generation!==this.generation)return;
       committed=true;
       oldAbort.signal.removeEventListener('abort',cancel);
-      this.abort=controller;this.source=source;this.watch=media;this.fallbackPage=null;this.trace=trace;this.race=null;
+      this.abort=controller;this.source=source;this.meter?.select(source);this.watch=media;this.autoServers=false;this.trace=trace;this.race=null;
       this.pauseAfterLoad=paused;this.policy=new QualityPolicy();
       const levels=source.renditions;
       this.data.autoOptions=[1080,2160].filter(h=>levels?.has(720)&&levels.has(h));
@@ -731,6 +833,7 @@ export class CastManager{
   saveProgress(force=false,ended=false){
     if(!this.library||!this.confirmed||(!force&&Date.now()-this.lastCheckpoint<10000))return;
     const fingerprint=[Math.floor(this.confirmed.position),this.confirmed.duration,this.confirmed.subtitleLabel,this.confirmed.quality].join(':');if(!force&&fingerprint===this.checkpointFingerprint)return;this.checkpointFingerprint=fingerprint;
+    if(this.meter)this.confirmed.usage=this.meter.usage();
     this.library.record(this.watch,(this.data.adaptive||this.data.fellBack||this.data.quality>1080)?{...this.confirmed,quality:this.requestedQuality>1080?720:this.requestedQuality}:this.confirmed,{fresh:this.freshCheckpoint,ended});this.freshCheckpoint=false;this.lastCheckpoint=Date.now();
   }
   auditControl(action,actor){
@@ -739,7 +842,7 @@ export class CastManager{
   recordDiagnostics(cause,force=false,state=this.data.state){
     if(!this.journal||!this.data.id||(!force&&Date.now()-(this.lastDiagnosticWrite||0)<10000))return;
     this.lastDiagnosticWrite=Date.now();
-    try{this.journal.record({session:createHash('sha256').update(this.data.id).digest('hex').slice(0,12),at:new Date().toISOString(),state,cause,title:String(this.watch?.title||this.data.title||'').replace(/https?:\/\/\S+/g,'[link]').slice(0,120),provider:this.watch?.provider||null,quality:this.data.quality||this.requestedQuality||null,requestedQuality:this.requestedQuality||null,position:this.data.position,subtitleOn:this.data.subtitle!=='off',controlRequests:(this.controlRequests||[]).map(r=>({...r})),media:{connections:this.connections.size,bytesWritten:(this.completedMediaBytes||0)+[...this.connections].reduce((n,c)=>n+Math.max(0,(c.socket?.bytesWritten||0)-(c.startBytes||0)),0),queuedBytes:[...this.connections].reduce((n,c)=>n+(c.relay?.output?.readableLength||0)+(c.relay?.reserve?.bytes||0),0),sourceRequests:this.source?.jobs?.size||0,cacheBytes:this.source?.size||0},diagnostics:this.trace?.snapshot()||null});}catch{}
+    try{this.journal.record({session:createHash('sha256').update(this.data.id).digest('hex').slice(0,12),at:new Date().toISOString(),state,cause,title:String(this.watch?.title||this.data.title||'').replace(/https?:\/\/\S+/g,'[link]').slice(0,120),provider:this.watch?.provider||null,quality:this.data.quality||this.requestedQuality||null,requestedQuality:this.requestedQuality||null,position:this.data.position,subtitleOn:this.data.subtitle!=='off',controlRequests:(this.controlRequests||[]).map(r=>({...r})),media:{ahead:this.forecast?.ahead??null,drain:this.forecast?.drain??null,connections:this.connections.size,bytesWritten:(this.completedMediaBytes||0)+[...this.connections].reduce((n,c)=>n+Math.max(0,(c.socket?.bytesWritten||0)-(c.startBytes||0)),0),queuedBytes:[...this.connections].reduce((n,c)=>n+(c.relay?.output?.readableLength||0)+(c.relay?.reserve?.bytes||0),0),sourceRequests:this.source?.jobs?.size||0,cacheBytes:this.source?.size||0},diagnostics:this.trace?.snapshot()||null});}catch{}
   }
   stopStreams(){
     this.warmRelay?.close();this.warmRelay=null;
@@ -772,6 +875,7 @@ export class CastManager{
     this.preparingRelay?.close();this.preparingRelay=null;this.abort?.abort();this.stopStreams();this.token=null;this.uri=null;
     this.data={...this.data,state,message,busy:false};
     if(!this.race)await this.source?.close();
+    this.usage?.flush();
   }
   async fail(error,generation=this.generation){if(generation!==this.generation)return;this.trace?.event({event:error.tvCode?'receiver-error':'playback-error',code:Number(error.tvCode)||undefined});await this.finish('error',error instanceof RemoteError?error.message:'Playback could not start. Try again.');}
   async close(){this.preparePreview(null);this.probe?.abort();await this.finish('stopped','Playback stopped.');}
@@ -798,7 +902,7 @@ export class CastManager{
       if(this.rendition?.pressure?.(this.data.position).slow)this.starvedAt=this.disconnectedAt;
     });
     const close=()=>{if(this.connections.delete(connection)){this.completedMediaBytes=(this.completedMediaBytes||0)+Math.max(0,(connection.socket?.bytesWritten||0)-connection.startBytes);trace?.event({event:res.writableFinished?'media-complete':'media-disconnected'});this.recordDiagnostics('media-closed',true);}relay.close();};res.on('close',close);
-    try{await relay.ready;if(res.destroyed)return;res.writeHead(200,headers);await pipeline(relay.output,transportGuard(),res);}
+    try{await relay.ready;if(res.destroyed)return;res.writeHead(200,headers);await pipeline(relay.output,transportGuard({refilling:()=>Boolean(this.hold&&token===this.token)}),res);}
     catch{trace?.event({event:'media-pipe-failed'});if(!res.destroyed)res.destroy();}
     finally{close();}
   }
