@@ -7,7 +7,7 @@ test.beforeEach(async({page,request})=>{
  await page.goto('/#access='+'a'.repeat(64));await expect(page.locator('#connection-label')).toHaveText('Connected on your network');
 });
 test('sheet entry survives initial title focus while the native dialog stays untransformed',async({page})=>{
- await page.locator('#play-on-tv').click();await expect(page.locator('#sheet-title')).toBeFocused();await expect(page.locator('#sheet')).toHaveCSS('transform','none');
+ await page.locator('#more').click();await expect(page.locator('#sheet-title')).toBeFocused();await expect(page.locator('#sheet')).toHaveCSS('transform','none');
  const entry=await page.evaluate(()=>window.__motionEvents.find(e=>e.name==='sheet-enter'));expect(entry).toBeTruthy();expect(entry.focus).toBe('sheet-title');await expect.poll(()=>page.evaluate(()=>window.__motionEvents.find(e=>e.name==='sheet-enter')?.state)).toBe('finished');
  await expect(page.locator('#sheet')).toHaveCSS('transform','none');
 });
@@ -27,7 +27,7 @@ test('search and preview transition once and do not replay motion on background 
  await page.locator('#play-on-tv').click();await page.getByLabel('Title',{exact:true}).fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');
  await expect.poll(()=>page.evaluate(()=>window.__motionEvents.filter(e=>e.name==='content-change').length)).toBeGreaterThan(0);
  const before=await page.evaluate(()=>window.__motionEvents.filter(e=>e.name==='content-change'||e.name==='results-ready').length);await page.evaluate(()=>poll());const after=await page.evaluate(()=>window.__motionEvents.filter(e=>e.name==='content-change'||e.name==='results-ready').length);expect(after).toBe(before);
- await page.locator('#catalog-back').click();await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Interstellar');
+ await page.locator('#cinema-back').click();await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Interstellar');
 });
 test('TV commands are sent while visual feedback is still running',async({page,request})=>{
  await page.evaluate(()=>{const fetcher=window.fetch;window.__commandDuringMotion=false;window.fetch=function(url,options){if(String(url).endsWith('/api/key'))window.__commandDuringMotion=document.getAnimations().some(a=>a.playState==='running');return fetcher.call(this,url,options);};document.querySelector('#mode-touchpad').click();document.querySelector('[data-key="HOME"]').click();});
@@ -35,7 +35,7 @@ test('TV commands are sent while visual feedback is still running',async({page,r
 });
 test('reduced motion settles immediately and retains picker, focus and close behavior',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});await page.locator('#play-on-tv').click();await choose(page,'Search in','movy');await expect(page.locator('#catalog-source')).toHaveValue('movy');expect(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
- await page.locator('#close-sheet').click();await expect(page.locator('#sheet')).not.toBeVisible();await expect(page.locator('#play-on-tv')).toBeFocused();
+ await page.locator('#cinema-remote').click();await expect(page.locator('#sheet')).not.toBeVisible();await expect(page.locator('#play-on-tv')).toBeFocused();
  await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#play-on-tv').click();await page.evaluate(()=>dismissSheet());await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('#sheet')).not.toBeVisible();await expect(page.locator('.picker-popup')).toHaveCount(0);
 });
 
@@ -48,7 +48,7 @@ test('movie navigation animates stable content surfaces through preview, saved-t
  let before=await page.evaluate(()=>window.__motionEvents.length);await page.locator('#library-remove').click();await expect(page.locator('#library-remove-confirm')).toBeVisible();await finish();if(direct)expect(await page.evaluate(()=>window.__motionEvents.length)).toBe(before);else expect(await page.evaluate(()=>window.__motionEvents.length)).toBeGreaterThan(before);
  await page.locator('#library-cancel').click();await expect(page.locator('#library-remove')).toBeFocused();await finish();
  await page.locator('#movie-view-search').click();await expect.poll(()=>page.locator('.library-outgoing').count()).toBe(0);await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await finish();
- await page.locator('#catalog-back').click();await finish();await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await finish();
+ await page.locator('#cinema-back').click();await finish();await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await finish();
  before=await page.evaluate(()=>window.__motionEvents.filter(e=>e.name==='content-change').length);await page.evaluate(()=>poll());expect(await page.evaluate(()=>window.__motionEvents.filter(e=>e.name==='content-change').length)).toBe(before);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 
@@ -56,13 +56,13 @@ test('movie navigation fades an inert outgoing screen, returns on Back and clean
  await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await expect(page.locator('#movie-result-157336')).toBeVisible();
  const forward=await page.evaluate(()=>{document.querySelector('#movie-result-157336').click();const ghost=document.querySelector('.screen-outgoing'),pane=document.querySelector('#library-page-content'),animation=pane.getAnimations().find(a=>a.id==='content-change');for(const a of document.getAnimations())if(['content-change','content-exit'].includes(a.id)){a.pause();a.currentTime=70;}return {opacity:animation.effect.getKeyframes().map(f=>Number(f.opacity)),frame:animation.effect.getKeyframes()[0].transform,ghost:Boolean(ghost),inert:ghost?.inert,ids:ghost?.querySelectorAll('[id]').length,hidden:ghost?.getAttribute('aria-hidden'),pointer:getComputedStyle(ghost).pointerEvents};});
  expect(forward).toMatchObject({frame:'none',opacity:[0,1],ghost:true,inert:true,ids:0,hidden:'true',pointer:'none'});
- const back=await page.evaluate(()=>{document.querySelector('#catalog-back').click();const pane=document.querySelector('#library-page-content');return {frame:pane.getAnimations().find(a=>a.id==='content-change').effect.getKeyframes()[0].transform,ghosts:document.querySelectorAll('.screen-outgoing').length,duplicateIDs:[...document.querySelectorAll('[id]')].map(e=>e.id).filter((id,i,ids)=>ids.indexOf(id)!==i)};});expect(back.frame).toBe('none');expect(back.ghosts).toBe(1);expect(back.duplicateIDs).toEqual([]);
+ const back=await page.evaluate(()=>{document.querySelector('#cinema-back').click();const pane=document.querySelector('#library-page-content');return {frame:pane.getAnimations().find(a=>a.id==='content-change').effect.getKeyframes()[0].transform,ghosts:document.querySelectorAll('.screen-outgoing').length,duplicateIDs:[...document.querySelectorAll('[id]')].map(e=>e.id).filter((id,i,ids)=>ids.indexOf(id)!==i)};});expect(back.frame).toBe('none');expect(back.ghosts).toBe(1);expect(back.duplicateIDs).toEqual([]);
  await expect(page.locator('.screen-outgoing')).toHaveCount(0);await expect(page.locator('#movie-search')).toHaveValue('Interstellar');expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 
 test('viewport changes settle navigation immediately and preserve content hit testing',async({page})=>{
  await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await expect(page.locator('#movie-result-157336')).toBeVisible();
- const state=await page.evaluate(()=>{document.querySelector('#movie-result-157336').click();const height=visualViewport.height;Object.defineProperty(visualViewport,'height',{configurable:true,value:height-100});window.dispatchEvent(new Event('resize'));const pane=document.querySelector('#library-page-content'),button=document.querySelector('#catalog-back'),r=button.getBoundingClientRect();return {ghosts:document.querySelectorAll('.screen-outgoing').length,transform:getComputedStyle(pane).transform,native:getComputedStyle(document.querySelector('#sheet')).transform,hit:document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest('button')?.id};});expect(state).toEqual({ghosts:0,transform:'none',native:'none',hit:'catalog-back'});
+ const state=await page.evaluate(()=>{document.querySelector('#movie-result-157336').click();const height=visualViewport.height;Object.defineProperty(visualViewport,'height',{configurable:true,value:height-100});window.dispatchEvent(new Event('resize'));const pane=document.querySelector('#library-page-content'),button=document.querySelector('#cinema-back'),r=button.getBoundingClientRect();return {ghosts:document.querySelectorAll('.screen-outgoing').length,transform:getComputedStyle(pane).transform,native:getComputedStyle(document.querySelector('#sheet')).transform,hit:document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest('button')?.id};});expect(state).toEqual({ghosts:0,transform:'none',native:'none',hit:'cinema-back'});
 });
 
 test('Settings and remote use directional transitions and remain responsive to rapid Back',async({page})=>{
@@ -74,7 +74,7 @@ test('Settings and remote use directional transitions and remain responsive to r
 test('subtitle screens fade both ways without playback commands',async({page,request})=>{
  await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await page.locator('#movie-play').click();await expect(page.locator('#cast-toggle')).toBeEnabled();
  const step=async(selector)=>page.evaluate(selector=>{document.querySelector(selector).click();const pane=document.querySelector('#library-page-content');return pane.getAnimations().find(a=>a.id==='content-change')?.effect.getKeyframes()[0].transform;},selector);
- expect(await step('#cast-subtitle-tools')).toBe('none');expect(await step('#subtitle-find')).toBe('none');expect(await step('#subtitle-back')).toBe('none');expect(await step('#subtitle-back')).toBe('none');await expect(page.locator('#cast-toggle')).toBeEnabled();await expect(page.locator('.screen-outgoing')).toHaveCount(0);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
+ expect(await step('#cast-subtitle-tools')).toBe('none');expect(await step('#subtitle-find')).toBe('none');expect(await step('#cinema-back')).toBe('none');expect(await step('#cinema-back')).toBe('none');await expect(page.locator('#cast-toggle')).toBeEnabled();await expect(page.locator('.screen-outgoing')).toHaveCount(0);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 
 test('shortcut editing uses the shared forward and back transition without changing saved apps',async({page,request})=>{

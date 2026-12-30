@@ -21,3 +21,11 @@ test('the first failure survives later Stop/Resume cleanup and diagnostic histor
  assert.equal(journal.rows[0].failure.cause,'playback-error');assert.equal(journal.rows[0].failure.diagnostics.events[0].event,'source-timeout');assert.equal(journal.rows[0].samples.length,12);
  for(let i=2;i<=12;i++)journal.record({...row,session:String(i).padStart(12,'0')});assert.equal(journal.rows.length,8);const reloaded=new PlaybackJournal(directory);assert.equal(reloaded.rows.length,8);assert.ok(fs.statSync(reloaded.file).size<=262144);
 });
+
+test('playback report leaves out identifiers, titles and request history',()=>{
+ const journal=Object.create(PlaybackJournal.prototype);
+ journal.rows=[{latest:{title:'private',session:'private',controlRequests:['private'],diagnostics:{events:[{event:'source-timeout',url:'private'}]}}}];
+ const report=journal.report();
+ assert.equal(report[0].events[0].event,'source-timeout');
+ assert.ok(!JSON.stringify(report).includes('private'));
+});

@@ -135,6 +135,7 @@ window.remoteMotion={
 const sheetPanel=$('#sheet .sheet-panel');
 function revealSheet(){
   syncSheetViewport();
+  if(sheetKind==='cast')return;
   animateUI(sheetPanel,[{transform:hasTextEntry(sheetPanel)?'none':'translateY(32px)',opacity:.6},{transform:'none',opacity:1}],motionTokens.enter,{id:'sheet-enter'});
 }
 function dismissSheet(){
@@ -143,6 +144,7 @@ function dismissSheet(){
   settleContentTransition();
   qrScanController?.abort();
   document.activeElement?.blur();
+  if(sheetKind==='cast'){sheet.close();return;}
   const animation=animateUI(sheetPanel,[{transform:'none',opacity:1},{transform:'translateY(24px)',opacity:0}],motionTokens.exit,{easing:motionTokens.leave,id:'sheet-exit'});
   if(!animation){sheet.close();return;}
   animation.finished.then(()=>{if(sheet.open&&sheet.dataset.closing)sheet.close();}).catch(()=>{if(sheet.open&&sheet.dataset.closing)sheet.close();});
@@ -159,17 +161,37 @@ let lastTrigger=null;
 document.addEventListener('click',event=>{const button=event.target.closest('button');if(button&&!sheet.open)lastTrigger=button;},true);
 function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 const themePreference=matchMedia('(prefers-color-scheme: light)');
-function syncBrowserTheme(){
-  const light=document.documentElement.dataset.theme==='light'||(!document.documentElement.dataset.theme&&themePreference.matches);
-  $('meta[name="theme-color"]').content=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()||(light?'#f4f4f4':'#121212');
-  $('meta[name="apple-mobile-web-app-status-bar-style"]').content=light?'default':'black';
+let tintFrame=0;
+function syncBrowserTheme({openingCinema=false,refresh=false}={}){
+  const root=document.documentElement;
+  const cinema=openingCinema||(sheet.open&&sheet.dataset.kind==='cast');
+  if(root.hasAttribute('data-cinema-open')!==cinema)root.toggleAttribute('data-cinema-open',cinema);
+  const color=getComputedStyle(root).getPropertyValue('--view-bg').trim();
+  const meta=$('meta[name="theme-color"]');
+  if(!color||(!refresh&&meta.content===color))return;
+  meta.content=color;
+  if(!navigator.standalone&&!(iosMotion&&matchMedia('(display-mode: standalone)').matches))return;
+  // Give the Home Screen app a fresh theme declaration after the new
+  // background paints, without waiting for the keyboard to resize the viewport.
+  cancelAnimationFrame(tintFrame);
+  tintFrame=requestAnimationFrame(()=>{
+    tintFrame=requestAnimationFrame(()=>{
+      tintFrame=0;
+      if(meta.isConnected&&meta.content===color)meta.replaceWith(meta.cloneNode());
+    });
+  });
 }
+new MutationObserver(()=>syncBrowserTheme()).observe(sheet,{attributes:true,attributeFilter:['open','data-kind']});
+window.addEventListener('pageshow',()=>syncBrowserTheme({refresh:true}));
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)syncBrowserTheme({refresh:true});
+});
 function setTheme(value){
   const theme=['light','dark','system'].includes(value)?value:'system';
   if(theme==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme;
   $('#theme').value=theme;storage.set('remote-theme',theme);syncBrowserTheme();
 }
-themePreference.addEventListener('change',syncBrowserTheme);
+themePreference.addEventListener('change',()=>syncBrowserTheme());
 setTheme(storage.get('remote-theme')||'system');
 
 const canVibrate=typeof navigator.vibrate==='function';
@@ -275,7 +297,7 @@ async function request(path,data,controller=new AbortController()){
   }catch(error){
     if(error.name==='AbortError'&&path.startsWith('catalog/'))throw new Error('Movie search took too long. Try again, or use a video link.');
     if(error.name==='AbortError'&&path.startsWith('youtube/'))throw new Error('YouTube took too long. Check the TV before trying again.');
-    if(statusRequest)throw error;
+    if(statusRequest||path==='cast/preview')throw error;
     if(error.name==='AbortError'||error instanceof TypeError){helperOnline=false;render();throw new Error('Connection interrupted. Check the TV before trying again.');}
     throw error;
   }finally{clearTimeout(timer);}
@@ -370,6 +392,7 @@ function openSheet(kind,title,html){
   sheetKind=kind;sheet.dataset.kind=kind;$('#close-sheet img').src=kind==='cast'?'/icons/cinema-x.svg':'/icons/x.svg';returnFocus=lastTrigger||document.activeElement;
   $('#sheet-title').textContent=title;$('#sheet-body').innerHTML=html;delete $('#sheet-body').dataset.motionScreen;
   $('#sheet-notice').hidden=true;$('#discard-prompt').hidden=true;
+  if(kind==='cast')syncBrowserTheme({openingCinema:true});
   sheet.showModal();sheet.scrollTop=0;$('#sheet-body').scrollTop=0;document.body.style.overflow='hidden';
   originalForm=formValue();render();$('#sheet-title').focus({preventScroll:true});revealSheet();
 }

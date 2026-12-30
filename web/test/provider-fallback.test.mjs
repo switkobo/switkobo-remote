@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {CastManager} from '../cast.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 const input={url:'https://cinejoy.pk/watch/tv/249522/3/1',quality:720,media:{id:'249522',type:'tv',title:'Beast Games',season:3,episode:1}};
-function setup(t,open,manual=false,url=input.url){
+function setup(t,open,manual=false,url=input.url,library=null){
  const calls=[],closed=new Set(),loaded=[];
  const catalog={search:async()=>({results:[input.media]}),details:async()=>({page:'https://aether.st/media/tmdb-tv-249522-beast-games',seasons:[{number:3,id:123}]}),episodes:async()=>({episodes:[{number:1,id:555}]})};
- const cast=new CastManager({catalog,store:{data:{profile:{address:'tv'}}},adapter:()=> 'local',playerFactory:()=>({}),sourceFactory:()=>({
+ const cast=new CastManager({catalog,library,store:{data:{profile:{address:'tv'}}},adapter:()=> 'local',playerFactory:()=>({}),sourceFactory:()=>({
    subtitles:[],playlist:{duration:600},title:'Example',
    open(url,options){calls.push(url);return open(url,options);},
    close(){closed.add(this);}
@@ -49,13 +49,13 @@ test('manual choice uses one source',async t=>{
  const {cast,calls}=setup(t,()=>{},true);
  await cast.job;assert.deepEqual(calls,[input.url]);
 });
-test('no more than two streams fill their initial buffers simultaneously',async t=>{
+test('only one stream fills its initial buffer at a time',async t=>{
  let active=0,peak=0;
  const {cast}=setup(t,async(url,o)=>{
-   const release=await o.acquireBuffer();peak=Math.max(peak,++active);
-   await delay(5);active--;release();throw Error('unavailable');
+   await o.acquireBuffer();peak=Math.max(peak,++active);
+   await delay(5);active--;throw Error('unavailable');
  });
- await cast.job;assert.equal(peak,2);
+ await cast.job;assert.equal(peak,1);
 });
 test('backup replaces the first provider on a rejected initial handoff',async t=>{
  const {cast,loaded}=setup(t,async()=>{await delay(4)});
@@ -104,4 +104,28 @@ test('mid-play server change keeps title, latest position and subtitles and reje
     assert.match(cast.data.transitionError,/switch/);
   }
  }
+});
+
+test('Auto gives the saved provider the first download and leaves backups on standby',async t=>{
+ const downloads=[];
+ const library={entries:new Map([['previous',{media:{...input.media,provider:'movy'},updatedAt:2}]]),begin(){}};
+ const {cast}=setup(t,async(url,o)=>{
+   if(url.includes('movy'))await delay(20);
+   await o.acquireBuffer();
+   downloads.push(url);
+ },false,input.url,library);
+ await cast.job;
+ assert.equal(downloads.length,1);assert.match(downloads[0],/movy/);
+ assert.equal(cast.race.results[cast.race.backup.name].state,'standby');
+ assert.ok(await cast.race.replace(600));assert.equal(downloads.length,2);
+ cast.race.confirm();
+});
+test('Auto advances past a failed primary without downloading from a third server',async t=>{
+ const downloads=[];
+ const {cast}=setup(t,async(url,o)=>{
+   await o.acquireBuffer();
+   downloads.push(url);
+   if(downloads.length===1)throw Error('failed');
+ });
+ await cast.job;assert.equal(downloads.length,2);assert.equal(cast.data.state,'buffering');
 });

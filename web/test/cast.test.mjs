@@ -305,12 +305,15 @@ test('startup reserve grows only on slower links and steps down before a severe 
   assert.equal(f.cast.snapshot().qualityMode,'auto');
  }
 });
-test('two slow polls trigger a prepared downshift, retain captions and avoid repeated changes',async t=>{
+test('critical shortage pauses before preparing a lower quality and preserves subtitles',async t=>{
  const f=adaptiveFixture(t),c=f.cast;await c.job;
  c.connections.add({res:{destroy(){}},relay:{close(){}}});
- f.setState('PLAYING',18);await c.refresh();assert.equal(f.prepared.length,0);
  c.data.subtitle='0';c.data.subtitleDelay=1;
- f.setState('PLAYING',19);await c.refresh();
+ const prepare=f.source.prepareQuality;
+ f.source.prepareQuality=async(...args)=>({...await prepare(...args),pressure:()=>({ahead:25,slow:false})});
+ f.setState('PLAYING',19);await c.refresh();assert.equal(f.prepared.length,0);
+ assert.equal(c.data.state,'paused');assert.equal(c.snapshot().refill.ahead,3);
+ c.hold.started-=3100;await c.refresh();await new Promise(resolve=>setImmediate(resolve));await c.refresh();
  assert.deepEqual(f.prepared,[[480,19]]);assert.equal(c.data.quality,480);
  assert.equal(c.offset,18);assert.equal(c.data.subtitle,'0');assert.equal(c.data.subtitleDelay,1);
  c.connections.add({res:{destroy(){}},relay:{close(){}}});
@@ -480,11 +483,11 @@ test('a silent source times out before the total download deadline',async()=>{
  }finally{globalThis.fetch=original;}
 });
 
-async function stalledTV(t){
+async function stalledTV(t,autoServers=true){
  const f=fixture(t),c=f.cast;
  Object.assign(f.source,{quality:360,qualities:[360],pressure:()=>({slow:true,ahead:7})});
  c.start({url:'https://www.movy.sx/tv/249522/3/1',media:{id:'249522',type:'tv'},quality:360});
- await c.job;c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ await c.job;c.autoServers=autoServers;c.connections.add({res:{destroy(){}},relay:{close(){}}});
  f.setState('PLAYING',30);await c.refresh();await c.refresh();
  assert.equal(c.data.state,'paused');assert.deepEqual(f.actions,['Pause']);
  return f;
@@ -575,4 +578,43 @@ test('transport padding only fills temporary gaps between complete MPEG-TS packe
    time+=61000;guard.pad();assert.equal(chunks.length,3);
    guard.write(Buffer.alloc(188));time+=3000;guard.pad();assert.equal(chunks.length,4);
  }finally{guard.destroy();}
+});
+
+test('manual server never opens another provider during a prolonged refill',async t=>{
+ const {cast}=await stalledTV(t,false);
+ let attempts=0;cast.sourceFactory=()=>{attempts++;throw Error('unexpected');};
+ cast.hold.started-=16000;await cast.refresh();
+ assert.equal(attempts,0);assert.equal(cast.data.state,'paused');
+ assert.deepEqual(cast.snapshot().refill,{ahead:7,target:20});
+});
+test('a low but healthy buffer does not cause a pause',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ f.source.pressure=()=>({slow:false,ahead:5});
+ c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ f.setState('PLAYING',22);await c.refresh();await c.refresh();
+ assert.equal(c.data.state,'playing');assert.deepEqual(f.actions,[]);
+});
+
+test('falling reserve anticipates a pause while healthy replenishment and seeks reset the forecast',async()=>{
+ const {anticipate}=await import('../cast.mjs');
+ let last=null;
+ const sample=(position,ahead,risk=false)=>last=anticipate(last,{position,ahead,risk,now:position*1000,slowPolls:0});
+ sample(0,20);sample(2,18);sample(4,16);
+ assert.equal(last.warning,true);assert.equal(last.pause,false);
+ assert.equal(sample(6,14,true).pause,true);
+ assert.equal(sample(8,18).warning,false);
+ assert.equal(sample(100,8).pause,false);
+ assert.equal(sample(102,6).pause,false);
+ assert.equal(sample(104,4).pause,true);
+});
+test('sustained trouble at twelve seconds pauses then refills on the original connection',async t=>{
+ const f=fixture(t),c=f.cast;
+ let ahead=12;
+ Object.assign(f.source,{quality:720,pressure:()=>({slow:ahead<20,ahead})});
+ c.start({url:'https://movy.sx/movie/1',quality:720});await c.job;
+ const uri=c.uri;c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ f.setState('PLAYING',30);await c.refresh();await c.refresh();
+ assert.equal(c.snapshot().refill.ahead,12);assert.deepEqual(f.actions,['Pause']);
+ ahead=19;await c.refresh();assert.equal(c.data.state,'paused');
+ ahead=21;await c.refresh();assert.equal(c.uri,uri);assert.deepEqual(f.actions,['Pause','Play']);
 });

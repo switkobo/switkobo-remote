@@ -19,19 +19,21 @@ test('the search field stays mounted while searching and polling, with Continue 
 });
 
 test('returning to search keeps every input ancestor stationary and accepts touch typing immediately',async({page,request})=>{
- await preview(page);await page.evaluate(()=>document.querySelector('#catalog-back').click());
- const input=page.locator('#movie-search'),box=await input.boundingBox();if(test.info().project.name.includes('desktop'))await page.mouse.click(box.x+box.width/2,box.y+box.height/2);else await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);await expect(input).toBeFocused();
+ await preview(page);await page.evaluate(()=>document.querySelector('#cinema-back').click());
+ const input=page.locator('#movie-search'),box=await input.boundingBox();
+ expect(await input.evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;})).toBe(true);
+ if(test.info().project.name.includes('desktop'))await page.mouse.click(box.x+box.width/2,box.y+box.height/2);else await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);await expect(input).toBeFocused();
  expect(await input.evaluate(el=>{const transforms=[];for(let p=el;p&&p.id!=='sheet';p=p.parentElement)transforms.push(getComputedStyle(p).transform);return transforms.every(t=>t==='none');})).toBe(true);
  await page.locator('#movie-search-clear').click();await page.keyboard.type('Breaking Bad');await page.locator('#movie-search-submit').click();await expect(page.locator('#movie-result-tv-1396')).toBeVisible();expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 test('title search previews real-shaped metadata without sending anything to the TV and preserves results',async({page,request})=>{
- await expect(page.getByRole('heading',{name:'Play on TV',exact:true})).toBeVisible();await expect(page.locator('#movie-link')).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'Browse',exact:true})).toBeVisible();await expect(page.locator('#movie-link')).toHaveCount(0);
  await search(page);await expect(page.locator('.movie-result')).toHaveCount(2);await expect(page.locator('#movie-result-157336')).toContainText('2014');await expect(page.locator('#movie-result-529107')).toContainText('2015');
  await expect(page.locator('#movie-result-157336 .movie-art img')).toHaveAttribute('src',/^data:image/);
  await page.locator('#movie-result-157336').click();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');await expect(page.getByRole('heading',{name:'Interstellar',exact:true})).toBeVisible();
  expect(await(await request.get('/__test/commands')).json()).toEqual([]);
- await page.locator('#catalog-back').click();await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Interstellar');await expect(page.locator('#movie-result-157336')).toBeFocused();
- await page.getByRole('button',{name:'Close sheet'}).click();await page.locator('#play-on-tv').click();await expect(page.locator('.movie-result')).toHaveCount(2);
+ await page.locator('#cinema-back').click();await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Interstellar');await expect(page.locator('#movie-result-157336')).toBeFocused();
+ await page.locator('#cinema-remote').click();await page.locator('#play-on-tv').click();await expect(page.locator('.movie-result')).toHaveCount(2);
  await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await expect(page.locator('.movie-result')).toHaveCount(2);
 });
 test('play uses the chosen source and quality; browsing preserves playback until replacement confirmation',async({page,request,browserName})=>{
@@ -56,7 +58,7 @@ test('empty results, source failures and asynchronous playback failures offer re
 test('late searches cannot replace newer results or reopen a dismissed sheet',async({page})=>{
  await page.route('**/api/catalog/search',async route=>{const q=route.request().postDataJSON().query;if(q==='slow')await new Promise(r=>setTimeout(r,900));await route.fulfill({json:{query:q,results:[{id:q==='slow'?'1':'2',title:q,year:'2020',poster:false}]}});});
  await search(page,'slow');await search(page,'latest');await expect(page.locator('.movie-result')).toContainText('latest');await page.waitForTimeout(1100);await expect(page.locator('.movie-result')).toContainText('latest');
- await search(page,'slow');await page.getByRole('button',{name:'Close sheet'}).click();await page.waitForTimeout(1100);await expect(page.locator('#sheet')).not.toBeVisible();
+ await search(page,'slow');await page.locator('#cinema-remote').click();await page.waitForTimeout(1100);await expect(page.locator('#sheet')).not.toBeVisible();
 });
 test('search and preview fit narrow screens, both themes and keyboard dismissal',async({page})=>{
  await page.setViewportSize({width:320,height:640});await search(page);await page.locator('#movie-result-529107').click();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');
@@ -103,4 +105,15 @@ test('title previews default to Auto and send it to the helper',async({page})=>{
  const started=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));
  await page.locator('#movie-play').click();
  expect((await started).postDataJSON().quality).toBe('auto');
+});
+test('preview prepares one server, cancels on manual selection and never plays on the TV',async({page,request})=>{
+ const calls=[];
+ page.on('request',r=>{if(r.url().endsWith('/api/cast/preview'))calls.push(r.postDataJSON());});
+ await preview(page);
+ await expect.poll(()=>calls.length).toBe(1);
+ expect(calls[0]).toMatchObject({id:'157336',type:'movie'});
+ await choose(page,'Play using','movy');
+ await expect.poll(()=>calls.length).toBe(2);
+ expect(calls[1]).toEqual({cancel:true});
+ expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });

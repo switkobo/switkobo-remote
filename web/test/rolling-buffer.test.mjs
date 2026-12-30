@@ -73,3 +73,38 @@ test('automatic fixed quality starts need a continuous buffer before selection',
   await assert.rejects(s.prepareStartup(6,false,()=>{},true),/short stream/);assert.equal(index,1);
  }
 });
+
+test('a stalled relay rejoins a repaired segment in order without ending the stream',async()=>{
+ const s=fixture();let requests=0;
+ s.refilling=true;
+ s.read=async url=>{
+   if(url==='1'&&++requests<=3)throw Object.assign(Error('partial timeout'),{retryable:true});
+   return Buffer.from(url);
+ };
+ const stream=s.trackStream(s.playlist,0);
+ for(const value of ['0','1','2'])assert.equal((await stream.next()).value.toString(),value);
+ assert.equal(requests,4);
+ await stream.return();await s.close();
+});
+
+test('an active relay protects queued output before pause and cancels on replacement',async()=>{
+ for(const replaced of [false,true]){
+  const s=fixture();let count=0,alive=true;
+  const repair={pending:0,active:()=>alive};
+  s.read=async url=>{
+    if(url==='1'&&++count<=3){
+      if(count===3){assert.equal(repair.pending,1);alive=!replaced;}
+      throw Object.assign(Error('network timeout'),{retryable:true});
+    }
+    return Buffer.from(url);
+  };
+  const stream=s.trackStream(s.playlist,0,repair);
+  await stream.next();
+  const next=await stream.next();
+  assert.equal(next.done,replaced);
+  if(!replaced)assert.equal(next.value.toString(),'1');
+  assert.equal(count,replaced?3:4);
+  assert.equal(repair.pending,0);
+  await stream.return();await s.close();
+ }
+});

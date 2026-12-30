@@ -72,11 +72,14 @@ test('now playing can change quality without starting another movie or losing pl
 
 test('automatic refill explains the pause and keeps manual controls available',async({page,request})=>{
  await startPlayer(page);await request.get('/__test/cast-refill');
- await expect(page.locator('#cast-status')).toHaveText('Buffering video…');
+ await expect(page.locator('#cast-status')).toHaveText('Slow stream');
+ await expect(page.locator('#refill-time')).toHaveText('12s / 20s');
+ await expect(page.locator('#refill-info')).toContainText('1.8 Mbps');
  await expect(page.locator('#cast-status')).toHaveClass(/cast-loading/);
  await expect(page.getByRole('button',{name:'Resume movie',exact:true})).toBeEnabled();
  await expect(page.locator('#cast-stop')).toBeEnabled();
  await request.get('/__test/cast-ready');await expect(page.locator('#cast-status')).toHaveText('Playing');
+ await expect(page.locator('#cast-refill')).toBeHidden();
  await expect(page.locator('#cast-status')).not.toHaveClass(/cast-loading/);
 });
 test('a failed quality request restores the current resolution and remains usable',async({page})=>{
@@ -137,11 +140,11 @@ test('dynamic quality drops unavailable presets when the source changes',async({
 
 test('movie links retain failed input and opening a movie reveals the confirmed playback controls',async({page,request})=>{
  await request.get('/__test/cast-hold');
- await page.locator('#play-on-tv').click();await expect(page.getByRole('heading',{name:'Play on TV',exact:true})).toBeVisible();await page.locator('#catalog-paste').click();
+ await page.locator('#play-on-tv').click();await expect(page.getByRole('heading',{name:'Browse',exact:true})).toBeVisible();await page.locator('#catalog-paste').click();
  await page.getByLabel('Video link',{exact:true}).fill('https://192.168.0.1/video');await page.locator('#cast-start').click();await expect(page.locator('#sheet-notice')).toContainText('Use a public HTTPS video link');await expect(page.getByLabel('Video link',{exact:true})).toHaveValue('https://192.168.0.1/video');
  await page.getByLabel('Video link',{exact:true}).fill('https://www.movy.sc/movie/157336');await expect(page.locator('#movie-quality')).toContainText('Auto');const startRequest=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#cast-start').click();expect((await startRequest).postDataJSON().quality).toBe('auto');await expect(page.locator('#cast-status')).toContainText('Opening video');await expect(page.getByRole('button',{name:'Cancel',exact:true})).toBeVisible();
  await request.get('/__test/cast-ready');await expect(page.locator('#cast-title')).toHaveText('Interstellar');await expect(page.getByRole('button',{name:'Pause movie',exact:true})).toBeEnabled();await expect(page.locator('#cast-duration')).toHaveText('2:49:02');
- await page.getByRole('button',{name:'Close sheet'}).click();await expect(page.locator('#cast-entry-title')).toHaveText('Interstellar');await page.locator('#play-on-tv').click();await expect(page.locator('#cast-title')).toHaveText('Interstellar');
+ await page.locator('#cinema-remote').click();await expect(page.locator('#cast-entry-title')).toHaveText('Interstellar');await page.locator('#play-on-tv').click();await expect(page.locator('#cast-title')).toHaveText('Interstellar');
 });
 test('source errors return to the retained link and the sheet supports keyboard dismissal',async({page,request})=>{
  await page.locator('#play-on-tv').click();await page.locator('#catalog-paste').click();await page.getByLabel('Video link',{exact:true}).fill('https://www.movy.sc/movie/157336');await page.locator('#cast-start').click();await request.get('/__test/cast-error');
@@ -151,4 +154,26 @@ test('Cinejoy home pages explain the required link while movie and direct HLS li
  await page.locator('#play-on-tv').click();await page.locator('#catalog-paste').click();await page.getByLabel('Video link',{exact:true}).fill('https://cinejoy.pk/');await page.locator('#cast-start').click();await expect(page.locator('#sheet-notice')).toContainText('home page');
  await page.getByLabel('Video link',{exact:true}).fill('https://cinejoy.pk/movie/157336');const cinejoy=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#cast-start').click();expect((await cinejoy).postDataJSON().url).toBe('https://cinejoy.pk/movie/157336');await expect(page.locator('#cast-title')).toHaveText('Interstellar');await page.locator('#cast-stop').click();
  await page.getByLabel('Video link',{exact:true}).fill('https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8');await page.locator('#cast-start').click();await expect(page.getByRole('button',{name:'Pause movie',exact:true})).toBeEnabled();
+});
+
+test('stream meter shows slow delivery and keeps the breakdown open on refresh',async({page})=>{
+ await startPlayer(page);
+ let slow=true;
+ await page.route('**/api/state',async route=>{
+   const response=await route.fetch(),json=await response.json();
+   json.cast.delivery={slow,mbps:2.35,bytes:320000000,otherBytes:6000000,retries:2,retryBytes:500000,discardedBytes:200000};
+   json.cast.bufferAhead=6;
+   await route.fulfill({response,json});
+ });
+ const meter=page.locator('#library-page-content .cast-playing .delivery');
+ await expect(meter.locator(':scope > summary')).toContainText('Slow stream');
+ await meter.locator(':scope > summary').click();
+ await expect(meter).toContainText('320.0 MB');
+ await expect(meter).toContainText('2 retries');
+ slow=false;
+ await expect(meter.locator(':scope > summary')).toContainText('2.4 Mbps');
+ await expect(meter.locator('dl')).toBeVisible();
+ await meter.locator('.usage-log>summary').click();
+ await expect(meter.locator('.usage-results')).toContainText('No streaming activity');
+ expect(await meter.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
 });

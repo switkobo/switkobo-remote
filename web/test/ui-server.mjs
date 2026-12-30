@@ -51,6 +51,7 @@ const youtube=new YoutubeRemote(store,{wait:async()=>{},poll:async(_query,signal
  if(form.req0_status==='COMPLETED')commands.push({youtube:form.req0_text});
  return {code:200,body:'6\n[1,1,0]'};
 }});
+cast.usage={report:()=>({periods:[{id:'2026-12-01',bytes:0}],selected:'2026-12-01',servers:{},total:{bytes:0},since:'2026-12-01',warning:''})};
 const helper=createHelper({store,tv,cast,catalog,library,push,youtube,subtitles:subtitleService,port:uiPort,addresses:[],addressProvider:()=>['192.168.0.151'],discover:async()=>[{name:"Living room",address:"192.168.0.21",model:"Samsung Q65B",mac:""}]});
 const listener=helper.server.listeners('request')[0];helper.server.removeAllListeners('request');
 let restarting=false;
@@ -88,10 +89,10 @@ helper.server.on('request',(req,res)=>{
  if(req.url==='/__test/subtitle-failure'){subtitleFailure=true;subtitleService.cache.clear();res.end('ok');return;}
  if(req.url==='/__test/subtitles-pending'){legacySubtitles=true;res.end('ok');return;}
  if(req.url==='/__test/cast-hold'){holdMovie=true;res.end('ok');return;}
- if(req.url==='/__test/cast-refill'){movie={...movie,state:'paused',busy:false,message:'Buffering video…'};res.end('ok');return;}
+ if(req.url==='/__test/cast-refill'){movie={...movie,state:'paused',busy:false,message:'Buffering video…',refill:{ahead:12,target:20},delivery:{mbps:1.8,bytes:42000000,retries:2}};res.end('ok');return;}
  if(req.url==='/__test/cast-buffering'){clearTimeout(movieTimer);movie={...movie,state:'buffering',title:'Interstellar',duration:10142,busy:true,message:'Preparing video…'};res.end('ok');return;}
  if(req.url==='/__test/end-episode'){clearTimeout(movieTimer);movie={...movie,state:'ended',position:movie.duration,busy:false};res.end('ok');return;}
- if(req.url==='/__test/cast-ready'){clearTimeout(movieTimer);movie={...movie,state:'playing',title:'Interstellar',duration:10142,position:42,busy:false,message:'',subtitles:[{id:'0',label:'English'}]};res.end('ok');return;}
+ if(req.url==='/__test/cast-ready'){delete movie.refill;clearTimeout(movieTimer);movie={...movie,state:'playing',title:'Interstellar',duration:10142,position:42,busy:false,message:'',subtitles:[{id:'0',label:'English'}]};res.end('ok');return;}
  if(req.url==='/__test/cast-no-subtitles'){movie={...movie,state:'playing',busy:false,subtitles:[],subtitleStatus:'unavailable'};res.end('ok');return;}
  if(req.url==='/__test/cast-subtitles-loading'){movie={...movie,state:'playing',busy:false,subtitles:[],subtitleStatus:'loading'};res.end('ok');return;}
  if(req.url==='/__test/cast-subtitles-failed'){movie={...movie,state:'playing',busy:false,subtitles:[],subtitleStatus:'failed'};res.end('ok');return;}

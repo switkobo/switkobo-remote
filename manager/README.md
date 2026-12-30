@@ -6,7 +6,8 @@ The dashboard refreshes once a minute while visible. **Refresh** requests a fres
 
 ## Service controls
 
-- **Show QR code** in name mode reads the remote access key from settings over the pinned SSH connection and generates the code locally in memory. In IP mode it retrieves the QR image over SSH. Scan once for each new address because browser storage is separate by origin. The window closes after 90 seconds. Closing it does not revoke access. Use the HTTP remote only on trusted Wi-Fi.
+- **Pixel QR** opens Pixel Control on an iPhone on the same Wi-Fi. The manager generates it locally from the saved mobile admin key, even when wireless debugging is unavailable. The wireless debugging prompt also offers this code. Keep it private. It grants phone and server access and hides after 90 seconds without revoking access.
+- **TV QR** in name mode reads the remote access key from settings over the pinned SSH connection and generates the code locally in memory. In IP mode it retrieves the QR image over SSH. Scan once for each new address because browser storage is separate by origin. The window closes after 90 seconds. Closing it does not revoke access. Use the HTTP remote only on trusted Wi-Fi.
 
 - **Stop server** closes the remote. SSH remains available. A phone reboot or a new interactive Termux shell can start the remote again.
 - **Start server** uses the existing supervisor and lock in the Pixel's private ~/pixel-tv folder.

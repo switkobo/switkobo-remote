@@ -139,7 +139,10 @@ partial class Manager {
         var dialog=new Window{Owner=window,Title="Control Pixel",Width=406,SizeToContent=SizeToContent.Height,
             ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var panel=new StackPanel{Margin=new Thickness(22)};
-        panel.Children.Add(new TextBlock{Text="Couldn’t reach wireless debugging. Check Wi-Fi and open Developer options → Wireless debugging on the Pixel. Enter the port shown after the IP address. You can use USB scrcpy to read it.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,14)});
+        panel.Children.Add(new TextBlock{Text="Couldn’t reach wireless debugging. Check Wi-Fi and open Developer options → Wireless debugging on the Pixel. Enter the port shown after the IP address. Use Pixel Control on your phone or USB scrcpy to read it.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
+        var qr=new Button{Content="Show Pixel Control QR",MinHeight=36,Margin=new Thickness(0,0,0,14)};
+        qr.Click+=async(s,e)=>await OpenPixelQR(dialog,qr);
+        panel.Children.Add(qr);
         var field=new TextBox{MaxLength=5,Height=36,VerticalContentAlignment=VerticalAlignment.Center};
         panel.Children.Add(field);
         var connect=new Button{Content="Connect",IsDefault=true,IsEnabled=false,Height=36,Margin=new Thickness(0,14,0,0)};

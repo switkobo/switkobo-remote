@@ -26,7 +26,7 @@ test('a reopened episode guide switches seasons and returns without TV commands'
  await play(page);await page.reload();await page.locator('#play-on-tv:enabled').click();
  await page.locator('#cast-guide').click();await expect(page.locator('#episode-row-1')).toContainText('Now playing');
  await page.locator('#guide-season-2').click();await expect(page.locator('#episode-row-2')).toContainText('Grilled');
- await page.locator('#guide-back').click();await expect(page.locator('#cast-next')).toBeVisible();
+ await page.locator('#cinema-back').click();await expect(page.locator('#cast-next')).toBeVisible();
  expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 test('finishing a season offers the first episode of the next season without autoplay',async({page,request})=>{
@@ -57,7 +57,7 @@ test('saved series can browse other episodes after reopening from history',async
  await page.locator('#continue-watching [data-history-key="tv:1396:2:2"]').click();
  await page.locator('#saved-episodes').click();await expect(page.locator('#episode-row-2')).toContainText('Grilled');
  await expect(page.locator('#guide-next')).toHaveCount(0);
- await page.locator('#guide-back').click();await expect(page.locator('#library-resume')).toBeVisible();
+ await page.locator('#cinema-back').click();await expect(page.locator('#library-resume')).toBeVisible();
  expect(await(await request.get('/__test/starts')).json()).toEqual([]);
 });
 test('a late season result cannot overwrite a more recent selection',async({page})=>{

@@ -12,7 +12,8 @@ function add(name,file){
 for(const f of fs.readdirSync(core))if(f.endsWith('.js'))add('./'+f.slice(0,-3),path.join(core,f));
 add('dijkstrajs',path.join(dijkstra,'dijkstra.js'));
 parts.push("const key=require('fs').readFileSync(0,'utf8');if(!/^[a-f0-9]{64}$/.test(key))process.exit(1);",
-  "const {data,size}=load('./qrcode').create('http://switkobo.local:48765/#access='+key).modules;",
+  "const prefix=process.argv[2]==='pixel'?'https://switkobo.local:48768/#':'http://switkobo.local:48765/#access=';",
+  "const {data,size}=load('./qrcode').create(prefix+key).modules;",
   "const width=size+8, pixels=Buffer.alloc(width*width,255);",
   "for(let i=0;i<data.length;i++)if(data[i])pixels[(4+Math.floor(i/size))*width+4+i%size]=0;",
   "process.stdout.write(pixels.toString('base64'));");
