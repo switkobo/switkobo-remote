@@ -19,7 +19,34 @@ test('an unavailable matching title never plays a different result and can be re
 });
 
 test('closing a delayed Aether lookup cancels autoplay and duplicate taps create one lookup',async({page})=>{
- await preview(page);await choose(page,'Play using','aether');let lookups=0,starts=0;page.on('request',r=>{if(r.url().endsWith('/api/cast/start'))starts++;});let release;const gate=new Promise(r=>release=r);await page.route('**/api/catalog/search',async route=>{lookups++;await gate;await route.continue();});await page.evaluate(()=>{document.querySelector('#movie-play').click();playCatalogSelection();});await expect(page.locator('#movie-play')).toHaveText('Finding on Aether…');await expect(page.locator('#movie-provider-picker')).toBeDisabled();await page.locator('#close-sheet').click();await expect(page.locator('#sheet')).not.toBeVisible();const response=page.waitForResponse(r=>r.url().endsWith('/api/catalog/search'));release();await response;await page.waitForTimeout(200);expect(starts).toBe(0);expect(lookups).toBe(1);await page.locator('#play-on-tv').click();await expect(page.locator('#movie-play')).toBeEnabled();await expect(page.locator('#movie-provider')).toHaveValue('aether');
+ await preview(page);
+ await choose(page,'Play using','aether');
+ let lookups=0,starts=0,release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ page.on('request',r=>{if(r.url().endsWith('/api/cast/start'))starts++;});
+ await page.route('**/api/catalog/search',async route=>{
+   lookups++;
+   const response=await route.fetch();
+   await gate;
+   await route.fulfill({response});
+ });
+ await page.evaluate(()=>{
+   window.pendingLookup=playCatalogSelection();
+   document.querySelector('#movie-play').click();
+   return playCatalogSelection();
+ });
+ await expect.poll(()=>lookups).toBe(1);
+ await expect(page.locator('#movie-play')).toHaveText('Finding on Aether…');
+ await expect(page.locator('#movie-provider-picker')).toBeDisabled();
+ await page.locator('#cinema-remote').click();
+ await expect(page.locator('#sheet')).not.toBeVisible();
+ release();
+ await page.evaluate(()=>window.pendingLookup);
+ expect(starts).toBe(0);
+ expect(lookups).toBe(1);
+ await page.locator('#play-on-tv').click();
+ await expect(page.locator('#movie-play')).toBeEnabled();
+ await expect(page.locator('#movie-provider')).toHaveValue('aether');
 });
 
 test('Aether resolves before replacement confirmation and leaves the current video playing',async({page,request})=>{

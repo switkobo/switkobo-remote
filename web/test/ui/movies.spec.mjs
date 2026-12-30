@@ -20,7 +20,9 @@ test('the search field stays mounted while searching and polling, with Continue 
 
 test('returning to search keeps every input ancestor stationary and accepts touch typing immediately',async({page,request})=>{
  await preview(page);await page.evaluate(()=>document.querySelector('#cinema-back').click());
- const input=page.locator('#movie-search'),box=await input.boundingBox();if(test.info().project.name.includes('desktop'))await page.mouse.click(box.x+box.width/2,box.y+box.height/2);else await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);await expect(input).toBeFocused();
+ const input=page.locator('#movie-search'),box=await input.boundingBox();
+ expect(await input.evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;})).toBe(true);
+ if(test.info().project.name.includes('desktop'))await page.mouse.click(box.x+box.width/2,box.y+box.height/2);else await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);await expect(input).toBeFocused();
  expect(await input.evaluate(el=>{const transforms=[];for(let p=el;p&&p.id!=='sheet';p=p.parentElement)transforms.push(getComputedStyle(p).transform);return transforms.every(t=>t==='none');})).toBe(true);
  await page.locator('#movie-search-clear').click();await page.keyboard.type('Breaking Bad');await page.locator('#movie-search-submit').click();await expect(page.locator('#movie-result-tv-1396')).toBeVisible();expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });

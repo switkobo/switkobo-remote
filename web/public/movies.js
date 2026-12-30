@@ -46,7 +46,15 @@ const catalogKey=item=>(item.source||'cinejoy')+'-'+(item.type||'movie')+'-'+ite
 const resultID=item=>'movie-result-'+(item.type==='tv'?'tv-':'')+item.id;
 function catalogChanged(){catalogUI.revision++;window.renderCast();}
 function cancelCatalogResolve(){catalogUI.resolveSequence++;catalogUI.resolveBusy=false;}
-function catalogBack(){schedulePreview(null);cancelCatalogResolve();catalogUI.detailSequence++;catalogUI.episodeSequence++;catalogUI.mode='search';catalogUI.detailError='';catalogChanged();$('#sheet-body').scrollTop=catalogUI.scroll;$('#'+resultID(catalogUI.selected))?.focus({preventScroll:true});}
+function catalogBack(){
+ schedulePreview(null);cancelCatalogResolve();catalogUI.detailSequence++;catalogUI.episodeSequence++;
+ catalogUI.mode='search';catalogUI.detailError='';catalogChanged();
+ const body=$('#sheet-body'),form=$('#movie-search-form');
+ // A small scroll to reveal the first result can put the field behind the
+ // fixed header. Keep deeper results anchored when the form is out of view.
+ body.scrollTop=form&&catalogUI.scroll<form.offsetHeight?0:catalogUI.scroll;
+ $('#'+resultID(catalogUI.selected))?.focus({preventScroll:true});
+}
 function usableMovieRating(item){const r=item?.rating;return r?.source==='tmdb'&&typeof r.value==='number'&&Number.isFinite(r.value)&&r.value>0&&r.value<=10&&Number.isSafeInteger(r.votes)&&r.votes>0&&r.votes<=1000000000?r:null;}
 function movieRatingLabel(item){const r=usableMovieRating(item);return r?'TMDB '+(item.type==='tv'?'series':'movie')+' rating '+r.value.toFixed(1)+' out of 10, based on '+new Intl.NumberFormat().format(r.votes)+' '+(r.votes===1?'vote':'votes'):'';}
 function movieRatingHTML(item,detail=false){

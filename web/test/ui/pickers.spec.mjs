@@ -43,7 +43,7 @@ test('touch selections update the label and submit the selected playback host wi
 });
 test('Discover ignores a drag and commits a tap to the requested list',async({page,isMobile})=>{
  test.skip(!isMobile);
- await page.getByRole('navigation',{name:'Movie views'}).getByRole('button',{name:'Discover',exact:true}).tap();
+ await page.locator('#movie-view-discover').tap();
  await page.locator('#discover-source-picker').tap();
  const row=page.getByRole('option',{name:'SweetFox',exact:true});
  await row.evaluate(el=>{

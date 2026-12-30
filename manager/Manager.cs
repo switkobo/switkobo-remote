@@ -30,27 +30,51 @@ partial class Manager {
     static void Set(string name,string value){Label(name).Text=value;}
     static Brush Color(string hex){return (Brush)new BrushConverter().ConvertFromString(hex);}
     static void Activity(string message){
-        var box=Find<TextBox>("History");
-        string text=DateTime.Now.ToString("HH:mm:ss")+"     "+message+Environment.NewLine+box.Text;
-        box.Text=text.Substring(0,Math.Min(text.Length,12000));box.ScrollToHome();
+        var history=Find<StackPanel>("History");
+        var row=new DockPanel{Margin=new Thickness(0,5,8,5)};
+        row.Children.Add(new TextBlock{
+            Text=DateTime.Now.ToString("HH:mm:ss"),FontWeight=FontWeights.SemiBold,
+            Foreground=Color("#C1C4CA"),Width=82,Margin=new Thickness(0,2,0,0)
+        });
+        row.Children.Add(new TextBox{
+            Text=message,FontWeight=FontWeights.SemiBold,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,BorderThickness=new Thickness(0),
+            Padding=new Thickness(0),Background=Brushes.Transparent,Foreground=Color("#DADCE0")
+        });
+        history.Children.Insert(0,row);
+        if(history.Children.Count>100)history.Children.RemoveAt(100);
+        Find<ScrollViewer>("Events").ScrollToHome();
     }
     static string Duration(string s){
         double seconds;
-        if(!double.TryParse(s,out seconds))return "—";
+        if(!double.TryParse(s,out seconds))return "Unknown";
         TimeSpan t=TimeSpan.FromSeconds(seconds);
         return (t.Days>0?t.Days+"d ":"")+(t.TotalHours>=1?t.Hours+"h ":"")+t.Minutes+"m "+t.Seconds+"s";
     }
-    static string Title(string s){return s.Length==0?"—":char.ToUpper(s[0])+s.Substring(1).ToLower();}
+    static string Title(string s){return s.Length==0?"Unknown":char.ToUpper(s[0])+s.Substring(1).ToLower();}
     static bool Valid(string ip){
         IPAddress v;
         if(!IPAddress.TryParse(ip,out v)||v.ToString()!=ip)return false;
         byte[] b=v.GetAddressBytes();
         return b.Length==4&&(b[0]==10||(b[0]==192&&b[1]==168)||(b[0]==172&&b[1]>=16&&b[1]<=31));
     }
+    static void ShowBackupInfo(){
+        var folder=new DirectoryInfo(Path.Combine(Dir,"Backups"));
+        try{
+            FileInfo latest=null;
+            if(folder.Exists){
+                foreach(var file in folder.EnumerateFiles("settings-*.dpapi")){
+                    if(file.Length>0&&(latest==null||file.LastWriteTime>latest.LastWriteTime))latest=file;
+                }
+            }
+            Set("BackupInfo",latest==null?"No backups on this PC":"Last saved "+latest.LastWriteTime.ToString("d MMM yyyy, HH:mm"));
+        }catch(IOException){Set("BackupInfo","Cannot read backup folder");}
+        catch(UnauthorizedAccessException){Set("BackupInfo","Cannot access backup folder");}
+    }
     static void SetProject(string folder){
         source=folder;
+        Set("SourceAction",source==""?"Browse":"Change");
         var text=Label("Source");
-        if(source==""){text.Text="Choose a project or its web folder.";return;}
+        if(source==""){text.Text="Select a project folder";return;}
         var parent=Directory.GetParent(source);
         text.Text=(parent==null?"":parent.Name+"  /  ")+Path.GetFileName(source);
         text.ToolTip=source;
@@ -130,6 +154,7 @@ partial class Manager {
     static void Enable(){
         Btn("SelectSource").IsEnabled=!busy;
         Btn("Deploy").IsEnabled=!busy&&online&&service=="Running"&&source!=""&&release!="";
+        Btn("Deploy").ToolTip=!online?"Connect to the Pixel first":service!="Running"?"Start the server first":source==""?"Choose a project folder first":release==""?"No active release found":"Deploy the selected project";
         Btn("Rollback").IsEnabled=!busy&&online&&service=="Running"&&previous!="";
         foreach(string n in new[]{"Refresh","Connect"})Btn(n).IsEnabled=!busy;
         foreach(string n in new[]{"Backup","Logs"})Btn(n).IsEnabled=!busy&&online;
@@ -145,31 +170,34 @@ partial class Manager {
         Btn("Rollback").ToolTip=previous==""?"No previous release yet":"Restore "+previous;
         Set("Deployment",release==""?"Original":release);
         last=DateTime.Now.ToString("HH:mm:ss");
-        Set("Link","●   Wi-Fi connected");Label("Link").Foreground=Color("#00796E");
-        ServiceBadge(service);
+        Set("Link","Wi-Fi connected");Label("Link").Foreground=Color("#B6F68B");
+        SetServiceStatus(service);
         Set("ToggleLabel",service=="Stopped"?"Start":"Stop");
         Btn("Toggle").ToolTip=service=="Stopped"?"Start server":"Stop server";
         Set("Age",Duration(get("age")));
-        Set("DeviceAge","Pixel up "+Duration(get("uptime")));
-        Set("Tv",get("tv")==""?"Samsung TV":get("tv"));Set("Connection",Title(get("connection")));
-        Set("Battery",get("battery")==""?"—":get("battery")+"%");
+        Set("DeviceAge",Duration(get("uptime")));
+        Set("Tv",get("tv")==""?"TV":get("tv"));Set("Connection",Title(get("connection")));
+        Label("Connection").Foreground=Color(Title(get("connection"))=="Connected"?"#B6F68B":"#FFBD78");
+        Set("Battery",get("battery")==""?"Unknown":get("battery")+"%");
+        int percent;
+        int.TryParse(get("battery"),out percent);
+        Find<Border>("Charge").RenderTransform=new ScaleTransform(Math.Min(100,Math.Max(0,percent))/100.0,1);
         Set("Power",Title(get("power")));
-        Set("Temp",get("temp")==""?"—":get("temp")+" °C");Set("Health","Health  ·  "+Title(get("health")));
-        Set("Memory",get("rss")==""?"—":get("rss")+" MB");
-        Set("Device",get("free")+" MB free on Pixel");
-        Set("Footer","SSH   /   "+host+"      •      Remote build "+get("version"));
-        bool warning=get("health")!="GOOD";
+        Set("Temp",get("temp")==""?"Unknown":get("temp")+" °C");Set("Health",get("health")=="DEAD"?"Fault detected":Title(get("health")));
+        Label("Health").Foreground=Color(get("health")=="DEAD"?"#FFBD78":"#C1C4CA");
+        Set("Memory",get("rss")==""?"Unknown":get("rss")+" MB");
+        Set("Device",get("free")==""?"Unknown":get("free")+" MB");
+        Set("Footer","TV Remote build "+get("version"));
+        bool warning=get("health")!=""&&get("health")!="GOOD";
         Find<Border>("Warning").Visibility=warning?Visibility.Visible:Visibility.Collapsed;
-        Set("Alert",get("health")=="DEAD"?"Android reports a battery fault. Unplug the Pixel and have the battery inspected before unattended use.":"Check the battery on the Pixel. Health is "+Title(get("health"))+".");
-        string message="Server "+service.ToLower()+"   ·   TV "+Title(get("connection")).ToLower();
+        Set("Alert",get("health")=="DEAD"?"Unplug the Pixel and have the battery inspected before leaving it unattended.":"Check the battery on the Pixel. Health is "+Title(get("health"))+".");
+        string message="Server "+service.ToLower()+". TV "+Title(get("connection")).ToLower()+".";
         if(summary!=message){summary=message;Activity(message);}
     }
-    static void ServiceBadge(string value){
+    static void SetServiceStatus(string value){
         Set("Service",value);
         bool running=value=="Running";
-        Label("Service").Foreground=Color(running?"#9FFBDA":"#FFDFAE");
-        Find<System.Windows.Shapes.Ellipse>("Dot").Fill=Color(running?"#6DEAAB":"#FFC17D");
-        Find<Border>("Badge").Background=Color(running?"#272CE1AB":"#35D88931");
+        Label("Service").Foreground=Color(running?"#B6F68B":"#FFDFAE");
     }
     static BitmapSource PairingCode(){
         if(host==LocalName){
@@ -221,27 +249,29 @@ partial class Manager {
     }
     static void ShowQR(BitmapSource bitmap,bool pixel=false,Window owner=null){
         var panel=new StackPanel{Margin=new Thickness(22),Width=340};
-        var dialog=new Window{Owner=owner??window,Title=pixel?"Pixel Control":"Connect a phone",Content=panel,Background=Brushes.White,
+        var dialog=new Window{Owner=owner??window,Title=pixel?"Pixel Control":"Connect a phone",Content=panel,Background=Color("#1B1D20"),Foreground=Brushes.White,
             SizeToContent=SizeToContent.WidthAndHeight,ResizeMode=ResizeMode.NoResize,ShowInTaskbar=false,
             WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        panel.Children.Add(new TextBlock{Text=pixel?"Scan to open Pixel Control":"Scan to open TV Remote",FontSize=23,FontWeight=FontWeights.SemiBold,Foreground=Color("#102F3B")});
+        panel.Children.Add(new TextBlock{Text=pixel?"Scan to open Pixel Control":"Scan to open TV Remote",FontSize=23,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White});
         panel.Children.Add(new TextBlock{Text="Use your phone’s camera on the same Wi-Fi as the Pixel.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,7,0,0),FontSize=14});
-        var side=Math.Min(320,Math.Max(180,SystemParameters.WorkArea.Height-285));
+        var side=Math.Min(320,Math.Max(180,SystemParameters.WorkArea.Height-310));
         var image=new Image{Source=bitmap,Width=side,Height=side};
         RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.NearestNeighbor);
-        panel.Children.Add(image);
+        panel.Children.Add(new Border{Child=image,Margin=new Thickness(0,12,0,12)});
         panel.Children.Add(new TextBlock{Text=pixel?"https://switkobo.local:48768":"http://"+host+":48765",HorizontalAlignment=HorizontalAlignment.Center,FontSize=15,Margin=new Thickness(0,0,0,10)});
-        panel.Children.Add(new TextBlock{Text=pixel?"Keep this code private. It grants control of the Pixel and server on your Wi-Fi.":"Keep this code private. Anyone who scans it on your network can control the TV.",TextWrapping=TextWrapping.Wrap,Foreground=Color("#536A78"),FontSize=14});
-        var close=new Button{Content="Hide QR code",IsCancel=true,Margin=new Thickness(0,16,0,0),Padding=new Thickness(10),Background=Color("#385AE5"),Foreground=Brushes.White};
+        panel.Children.Add(new TextBlock{Text=pixel?"Keep this code private. It grants control of the Pixel and server on your Wi-Fi.":"Keep this code private. Anyone who scans it on your network can control the TV.",TextWrapping=TextWrapping.Wrap,Foreground=Color("#BEC4C9"),FontSize=14});
+        var close=new Button{Content="Hide QR code",IsCancel=true,Margin=new Thickness(0,16,0,0),Padding=new Thickness(10),Style=(Style)window.FindResource(typeof(Button)),Background=Color("#B6F68B"),Foreground=Color("#14200E")};
         panel.Children.Add(close);
         var hide=new DispatcherTimer{Interval=TimeSpan.FromSeconds(90)};
         hide.Tick+=(s,e)=>dialog.Close();
         dialog.Closed+=(s,e)=>{hide.Stop();image.Source=null;};
+        DarkCaption(dialog);
         if(!check){hide.Start();dialog.ShowDialog();}
     }
     static void ShowLogs(string text){
         var viewer=new Window{Owner=window,Title="Pixel service logs",Width=760,Height=500,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        viewer.Content=new TextBox{Text=text,IsReadOnly=true,Padding=new Thickness(18),TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas"),FontSize=14,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=Color("#102F3B"),Foreground=Brushes.White};
+        viewer.Content=new TextBox{Text=text,IsReadOnly=true,Padding=new Thickness(18),TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas"),FontSize=14,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=Color("#141618"),Foreground=Brushes.White};
+        DarkCaption(viewer);
         viewer.Show();
     }
     static async Task<bool> Publish(bool rollback){
@@ -261,11 +291,11 @@ partial class Manager {
             var result=await Task.Run(()=>Query(rollback?"rollback":"deploy",payload));
             Display(result);Activity(Convert.ToString(result["result"]));return true;
           }catch(Exception e){failure=e.GetBaseException().Message;}
-            try{Display(await Task.Run(()=>Query("status")));}catch{online=false;Set("Link","Check connection");ServiceBadge("Unavailable");}
+            try{Display(await Task.Run(()=>Query("status")));}catch{online=false;Set("Link","Check connection");SetServiceStatus("Unavailable");}
             Activity("Update failed. "+failure);
             return false;
         }finally{
-            busy=publishing=false;Enable();Set("Sync","Last reading  "+last);
+            busy=publishing=false;Enable();Set("Sync","Updated at "+last);
         }
     }
     static async Task Execute(string cmd){
@@ -282,7 +312,8 @@ partial class Manager {
                 File.WriteAllBytes(path,ProtectedData.Protect(plain,null,DataProtectionScope.CurrentUser));
                 var restored=ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
                 if(!System.Linq.Enumerable.SequenceEqual(plain,restored))throw new Exception("Backup verification failed.");
-                Activity("Saved and verified encrypted backup   ·   "+Path.GetFileName(path));
+                ShowBackupInfo();
+                Activity("Saved and verified "+Path.GetFileName(path));
             }else{
                 Display(data);
                 if(cmd!="status")Activity(Title(cmd)+" confirmed.");
@@ -292,18 +323,45 @@ partial class Manager {
             if(cmd!="status"||summary!=e.Message)Activity(e.Message);
             if(cmd!="backup"&&cmd!="logs"&&cmd!="qr"){
                 online=false;summary=e.Message;
-                Set("Link","●   Disconnected");Label("Link").Foreground=Color("#A13D20");
-                ServiceBadge("Unavailable");
-                foreach(var n in new[]{"Age","DeviceAge","Deployment","Connection","Battery","Power","Temp","Health","Memory","Device"})Set(n,"—");
+                Set("Link","Disconnected");Label("Link").Foreground=Color("#FFBD78");
+                SetServiceStatus("Unavailable");
+                foreach(var n in new[]{"Age","DeviceAge","Deployment","Connection","Battery","Power","Temp","Health","Memory","Device"})Set(n,"");
+                foreach(var n in new[]{"Age","Battery","Temp","Memory","Deployment","DeviceAge","Device","Health","Power"})Set(n,"No data");
+                Set("Tv","TV");Set("Connection","Unavailable");
+                Find<Border>("Charge").RenderTransform=new ScaleTransform(0,1);
+                Label("Connection").Foreground=Color("#FFBD78");
+                Find<Border>("Warning").Visibility=Visibility.Collapsed;
                 Set("Footer","Check Wi-Fi and the Pixel address. Retrying automatically.");
             }
-        }finally{busy=false;Enable();Set("Sync",last==""?"No reading":"Last reading  "+last);}
+        }finally{busy=false;Enable();Set("Sync",last==""?"No readings yet":"Updated at "+last);}
     }
     static async void Change(string command){
         if(command!="start"&&MessageBox.Show(window,Title(command)+" the TV remote? This interrupts active sessions. The manager will stay available.","Switkobo",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         await Execute(command);
     }
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
+
+    static void DarkCaption(Window target){
+        target.SourceInitialized+=(s,e)=>{
+            int dark=1;
+            DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(target).Handle,20,ref dark,4);
+        };
+    }
+
+    // Layout units can span fractional pixels on scaled Windows displays.
+    static void SetLineMetrics(){
+        var scale=PresentationSource.FromVisual(window).CompositionTarget.TransformFromDevice;
+        double x=scale.M11,y=scale.M22;
+        window.Resources["PixelHeight"]=y;
+        window.Resources["OutlineWidth"]=new Thickness(x,y,x,y);
+        window.Resources["SidebarEdge"]=new Thickness(0,0,x,0);
+        window.Resources["FooterEdge"]=new Thickness(0,y,0,0);
+    }
+
     static void FitDashboard(){
+        window.SourceInitialized+=(s,e)=>SetLineMetrics();
+        window.DpiChanged+=(s,e)=>window.Dispatcher.BeginInvoke(new Action(SetLineMetrics));
         // SystemParameters and WPF layout both use device-independent units.
         Rect area=SystemParameters.WorkArea;
         window.MinHeight=Math.Min(window.MinHeight,area.Height);
@@ -316,13 +374,14 @@ partial class Manager {
         var body=Find<Grid>("Body");
         viewport.SizeChanged+=(s,e)=>{
             viewport.HorizontalScrollBarVisibility=viewport.ActualWidth<875?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled;
-            body.Height=Math.Max(510,viewport.ActualHeight-28);
+            body.Height=Math.Max(639,viewport.ActualHeight);
         };
     }
     [STAThread] static int Main(string[] args){
         check=Array.IndexOf(args,"--check")>=0;
         var app=new Application();
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"))window=(Window)XamlReader.Load(stream);
+        DarkCaption(window);
         FitDashboard();
         string address=Path.Combine(Dir,"address");
         var ipFile=Path.Combine(Dir,"last-ip");
@@ -332,6 +391,7 @@ partial class Manager {
             else lastIp=File.ReadAllText(address).Trim();
         }
         string project=Path.Combine(Dir,"project");
+        ShowBackupInfo();
         SetProject(File.Exists(project)?File.ReadAllText(project).Trim():"");
         Btn("SelectSource").Click+=(s,e)=>Choose();
         Btn("Deploy").Click+=async(s,e)=>await Publish(false);

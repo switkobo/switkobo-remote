@@ -7,7 +7,7 @@ test.beforeEach(async({page,request})=>{
  await page.goto('/#access='+'a'.repeat(64));await expect(page.locator('#connection-label')).toHaveText('Connected on your network');
 });
 test('sheet entry survives initial title focus while the native dialog stays untransformed',async({page})=>{
- await page.locator('#play-on-tv').click();await expect(page.locator('#sheet-title')).toBeFocused();await expect(page.locator('#sheet')).toHaveCSS('transform','none');
+ await page.locator('#more').click();await expect(page.locator('#sheet-title')).toBeFocused();await expect(page.locator('#sheet')).toHaveCSS('transform','none');
  const entry=await page.evaluate(()=>window.__motionEvents.find(e=>e.name==='sheet-enter'));expect(entry).toBeTruthy();expect(entry.focus).toBe('sheet-title');await expect.poll(()=>page.evaluate(()=>window.__motionEvents.find(e=>e.name==='sheet-enter')?.state)).toBe('finished');
  await expect(page.locator('#sheet')).toHaveCSS('transform','none');
 });
@@ -35,7 +35,7 @@ test('TV commands are sent while visual feedback is still running',async({page,r
 });
 test('reduced motion settles immediately and retains picker, focus and close behavior',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});await page.locator('#play-on-tv').click();await choose(page,'Search in','movy');await expect(page.locator('#catalog-source')).toHaveValue('movy');expect(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
- await page.locator('#close-sheet').click();await expect(page.locator('#sheet')).not.toBeVisible();await expect(page.locator('#play-on-tv')).toBeFocused();
+ await page.locator('#cinema-remote').click();await expect(page.locator('#sheet')).not.toBeVisible();await expect(page.locator('#play-on-tv')).toBeFocused();
  await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#play-on-tv').click();await page.evaluate(()=>dismissSheet());await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('#sheet')).not.toBeVisible();await expect(page.locator('.picker-popup')).toHaveCount(0);
 });
 
@@ -62,7 +62,7 @@ test('movie navigation fades an inert outgoing screen, returns on Back and clean
 
 test('viewport changes settle navigation immediately and preserve content hit testing',async({page})=>{
  await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await expect(page.locator('#movie-result-157336')).toBeVisible();
- const state=await page.evaluate(()=>{document.querySelector('#movie-result-157336').click();const height=visualViewport.height;Object.defineProperty(visualViewport,'height',{configurable:true,value:height-100});window.dispatchEvent(new Event('resize'));const pane=document.querySelector('#library-page-content'),button=document.querySelector('#cinema-back'),r=button.getBoundingClientRect();return {ghosts:document.querySelectorAll('.screen-outgoing').length,transform:getComputedStyle(pane).transform,native:getComputedStyle(document.querySelector('#sheet')).transform,hit:document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest('button')?.id};});expect(state).toEqual({ghosts:0,transform:'none',native:'none',hit:'catalog-back'});
+ const state=await page.evaluate(()=>{document.querySelector('#movie-result-157336').click();const height=visualViewport.height;Object.defineProperty(visualViewport,'height',{configurable:true,value:height-100});window.dispatchEvent(new Event('resize'));const pane=document.querySelector('#library-page-content'),button=document.querySelector('#cinema-back'),r=button.getBoundingClientRect();return {ghosts:document.querySelectorAll('.screen-outgoing').length,transform:getComputedStyle(pane).transform,native:getComputedStyle(document.querySelector('#sheet')).transform,hit:document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest('button')?.id};});expect(state).toEqual({ghosts:0,transform:'none',native:'none',hit:'cinema-back'});
 });
 
 test('Settings and remote use directional transitions and remain responsive to rapid Back',async({page})=>{

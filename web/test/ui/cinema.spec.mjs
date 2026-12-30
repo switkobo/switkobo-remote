@@ -113,8 +113,11 @@ test('right swipe returns to Browse from a saved title',async({page})=>{
  await expect(page.locator('#cinema-back')).toBeVisible();
  await page.locator('#sheet-body').evaluate(el=>{
   for(const [type,clientX] of [['touchstart',60],['touchmove',130],['touchend',200]]){
-   const t=new Touch({identifier:1,target:el,clientX,clientY:230});
-   el.dispatchEvent(new TouchEvent(type,{touches:type==='touchend'?[]:[t],changedTouches:[t],bubbles:true,cancelable:true}));
+   // WebKit does not expose constructible Touch or TouchEvent objects.
+   const t={identifier:1,target:el,clientX,clientY:230};
+   const event=new Event(type,{bubbles:true,cancelable:true});
+   Object.assign(event,{touches:type==='touchend'?[]:[t],changedTouches:[t]});
+   el.dispatchEvent(event);
   }
  });
  await expect(page.locator('#movie-search')).toBeVisible();
