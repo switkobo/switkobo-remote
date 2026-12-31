@@ -33,8 +33,8 @@ test('title search previews real-shaped metadata without sending anything to the
  await page.locator('#movie-result-157336').click();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');await expect(page.getByRole('heading',{name:'Interstellar',exact:true})).toBeVisible();
  expect(await(await request.get('/__test/commands')).json()).toEqual([]);
  await page.locator('#cinema-back').click();await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Interstellar');await expect(page.locator('#movie-result-157336')).toBeFocused();
- await page.locator('#cinema-remote').click();await page.locator('#play-on-tv').click();await expect(page.locator('.movie-result')).toHaveCount(2);
- await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await expect(page.locator('.movie-result')).toHaveCount(2);
+ await page.locator('#close-sheet').click();await page.locator('#play-on-tv').click();await expect(page.locator('.movie-result')).toHaveCount(2);
+ await page.locator('#catalog-paste').click();await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await page.locator('#cinema-back').click();await expect(page.locator('.movie-result')).toHaveCount(2);
 });
 test('play uses the chosen source and quality; browsing preserves playback until replacement confirmation',async({page,request,browserName})=>{
  test.slow(browserName==='webkit','Multiple sequential remote actions and picker changes on mobile WebKit');
@@ -58,7 +58,7 @@ test('empty results, source failures and asynchronous playback failures offer re
 test('late searches cannot replace newer results or reopen a dismissed sheet',async({page})=>{
  await page.route('**/api/catalog/search',async route=>{const q=route.request().postDataJSON().query;if(q==='slow')await new Promise(r=>setTimeout(r,900));await route.fulfill({json:{query:q,results:[{id:q==='slow'?'1':'2',title:q,year:'2020',poster:false}]}});});
  await search(page,'slow');await search(page,'latest');await expect(page.locator('.movie-result')).toContainText('latest');await page.waitForTimeout(1100);await expect(page.locator('.movie-result')).toContainText('latest');
- await search(page,'slow');await page.locator('#cinema-remote').click();await page.waitForTimeout(1100);await expect(page.locator('#sheet')).not.toBeVisible();
+ await search(page,'slow');await page.locator('#close-sheet').click();await page.waitForTimeout(1100);await expect(page.locator('#sheet')).not.toBeVisible();
 });
 test('search and preview fit narrow screens, both themes and keyboard dismissal',async({page})=>{
  await page.setViewportSize({width:320,height:640});await search(page);await page.locator('#movie-result-529107').click();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');

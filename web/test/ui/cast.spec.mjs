@@ -4,9 +4,15 @@ test.use({serviceWorkers:'block'});
 test.beforeEach(async({page,request})=>{await request.get('/__test/reset');await page.goto('/#access='+'a'.repeat(64));await expect(page.locator('#connection-label')).toHaveText('Connected on your network');});
 test('device file selection needs confirmation and can be cancelled',async({page,request})=>{
  await page.locator('#play-on-tv').click();
- await expect(page.locator('#movie-link')).toHaveCount(0);
- await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();
+ await expect(page.locator('#movie-browse-footer')).toBeHidden();
+ await page.getByRole('button',{name:'Add video',exact:true}).click();
+ await expect(page.locator('#movie-link')).toBeVisible();
+ const picker=page.waitForEvent('filechooser');
+ await page.locator('#open-device-video').click();
+ await (await picker).setFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();
  await expect(page.locator('#file-confirm')).toBeHidden();
+ await expect(page.locator('#movie-link')).toBeVisible();
+ await page.locator('#cinema-back').click();await expect(page.locator('#movie-browse-footer')).toBeHidden();
  expect(await(await request.get('/__test/starts')).json()).toEqual([]);
 });
 test('pause, seek, subtitles and stop send authenticated session controls once',async({page,request,browserName})=>{
@@ -39,6 +45,7 @@ test('device transfer sends only the selected file, then starts its token',async
  await page.route('**/api/video/chunk',r=>{const req=r.request();offsets.push(Number(req.headers()['x-offset']));return r.fulfill({json:{offset:offsets.at(-1)+req.postDataBuffer().length}});});
  await page.route('**/api/cast/start',r=>r.fulfill({status:409,json:{error:'Test receiver'}}));
  await page.locator('#play-on-tv').click();
+ await page.getByRole('button',{name:'Add video',exact:true}).click();
  await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});
  const start=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));
  await page.locator('#send-video').click();
@@ -144,7 +151,7 @@ test('movie links retain failed input and opening a movie reveals the confirmed 
  await page.getByLabel('Video link',{exact:true}).fill('https://192.168.0.1/video');await page.locator('#cast-start').click();await expect(page.locator('#sheet-notice')).toContainText('Use a public HTTPS video link');await expect(page.getByLabel('Video link',{exact:true})).toHaveValue('https://192.168.0.1/video');
  await page.getByLabel('Video link',{exact:true}).fill('https://www.movy.sc/movie/157336');await expect(page.locator('#movie-quality')).toContainText('Auto');const startRequest=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#cast-start').click();expect((await startRequest).postDataJSON().quality).toBe('auto');await expect(page.locator('#cast-status')).toContainText('Opening video');await expect(page.getByRole('button',{name:'Cancel',exact:true})).toBeVisible();
  await request.get('/__test/cast-ready');await expect(page.locator('#cast-title')).toHaveText('Interstellar');await expect(page.getByRole('button',{name:'Pause movie',exact:true})).toBeEnabled();await expect(page.locator('#cast-duration')).toHaveText('2:49:02');
- await page.locator('#cinema-remote').click();await expect(page.locator('#cast-entry-title')).toHaveText('Interstellar');await page.locator('#play-on-tv').click();await expect(page.locator('#cast-title')).toHaveText('Interstellar');
+ await page.locator('#close-sheet').click();await expect(page.locator('#cast-entry-title')).toHaveText('Interstellar');await page.locator('#play-on-tv').click();await expect(page.locator('#cast-title')).toHaveText('Interstellar');
 });
 test('source errors return to the retained link and the sheet supports keyboard dismissal',async({page,request})=>{
  await page.locator('#play-on-tv').click();await page.locator('#catalog-paste').click();await page.getByLabel('Video link',{exact:true}).fill('https://www.movy.sc/movie/157336');await page.locator('#cast-start').click();await request.get('/__test/cast-error');

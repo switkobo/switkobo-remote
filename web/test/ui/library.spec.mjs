@@ -129,8 +129,7 @@ test('data usage compares servers, switches periods and handles empty days',asyn
    const total=bytes?{...row,bytes}:{bytes:0,reads:0};
    await route.fulfill({json:{selected,periods,since:'2026-07-03',warning:'',total,servers:bytes?{movy:{...row,bytes:bytes*.75},shuttletv:{...row,bytes:bytes*.25}}:{}}});
  });
- await page.locator('#movie-view-history').click();
- await page.locator('.usage-log>summary').click();
+ await nav(page,'Data usage').click();
  const usage=page.locator('.usage-results');
  await expect(usage).toContainText('420.0 MB');
  await usage.locator('[data-server="movy"] summary').click();

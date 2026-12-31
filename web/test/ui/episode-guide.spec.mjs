@@ -55,9 +55,10 @@ test('preview guide updates the selected episode without touching playback',asyn
 test('saved series can browse other episodes after reopening from history',async({page,request})=>{
  await request.get('/__test/history');await page.reload();await page.locator('#play-on-tv:enabled').click();
  await page.locator('#continue-watching [data-history-key="tv:1396:2:2"]').click();
- await page.locator('#saved-episodes').click();await expect(page.locator('#episode-row-2')).toContainText('Grilled');
+ await expect(page.locator('#saved-guide')).toBeVisible();await expect(page.locator('#episode-row-2')).toContainText('Grilled');
  await expect(page.locator('#guide-next')).toHaveCount(0);
- await page.locator('#cinema-back').click();await expect(page.locator('#library-resume')).toBeVisible();
+ await page.locator('#guide-season-1').click();await expect(page.locator('#episode-row-1')).toContainText('Pilot');
+ await page.locator('#episode-row-1').click();await expect(page.locator('#movie-episode')).toHaveValue('1');
  expect(await(await request.get('/__test/starts')).json()).toEqual([]);
 });
 test('a late season result cannot overwrite a more recent selection',async({page})=>{
@@ -71,4 +72,46 @@ test('a late season result cannot overwrite a more recent selection',async({page
  await page.locator('#cast-guide').click();await page.locator('#guide-season-2').click();await first;
  await page.locator('#guide-season-1').click();unblock();await expect(page.locator('#episode-row-1')).toContainText('Pilot');
  await expect(page.locator('#guide-season-1')).toHaveAttribute('aria-pressed','true');
+});
+
+async function seedSeries(page,request){
+ await request.get('/__test/history');
+ await page.route('**/api/library',async route=>{
+  const response=await route.fetch(),data=await response.json();
+  const show=data.entries.find(e=>e.media.type==='tv');
+  data.entries.push({...show,key:'tv:1396:2:1',position:75,media:{...show.media,episode:1,episodeTitle:'Seven Thirty-Seven'}});
+  await route.fulfill({response,json:data});
+ });
+ await page.reload();await page.locator('#play-on-tv:enabled').click();
+ await page.locator('#movie-view-history').click();
+ await expect(page.locator('.watch-history [data-history-key^="tv:1396:"]')).toHaveCount(1);
+ await page.locator('.watch-history [data-history-key="tv:1396:2:2"]').click();
+}
+test('History groups a series and preserves individual resume positions',async({page,request})=>{
+ await seedSeries(page,request);
+ await expect(page.locator('#library-resume')).toContainText('10:00');
+ await expect(page.locator('#guide-season-1')).toBeVisible();
+ await page.locator('#episode-row-1').click();
+ await expect(page.locator('#library-resume')).toContainText('1:15');
+ await page.locator('#episode-row-2').click();
+ await expect(page.locator('#library-resume')).toContainText('10:00');
+ await page.locator('#cinema-back').click();await expect(page.locator('.watch-history')).toBeVisible();
+ expect(await(await request.get('/__test/starts')).json()).toEqual([]);
+});
+test('saved episodes remain selectable during a catalogue outage',async({page,request})=>{
+ await page.route('**/api/catalog/details',route=>route.abort());
+ await seedSeries(page,request);
+ await expect(page.locator('#guide-retry')).toBeVisible();
+ await page.locator('#episode-row-1').click();
+ await expect(page.locator('#library-resume')).toContainText('1:15');
+ await page.unroute('**/api/catalog/details');
+ await page.locator('#guide-retry').click();
+ await expect(page.locator('#guide-season-1')).toBeVisible();
+});
+
+test('a single checkpoint cannot become the complete season for Next episode',async({page})=>{
+ await play(page);
+ await page.evaluate(()=>savedPlaybackOptions({...catalogUI.selected,season:1,episode:1}));
+ await page.locator('#cast-next').click();
+ await expect(page.locator('#movie-replace')).toBeVisible();
 });

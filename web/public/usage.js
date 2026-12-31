@@ -43,21 +43,23 @@ customElements.define('stream-usage',class extends HTMLElement{
     const status=this.querySelector('.usage-status'),content=this.querySelector('.usage-results');
     for(const b of this.querySelectorAll('[data-period]'))b.setAttribute('aria-pressed',String(b.dataset.period===this.period));
     if(!quiet){
-      status.textContent='Loading usage…';
+      status.textContent='';
       this.querySelector('.usage-date strong').textContent='';
       for(const b of this.querySelectorAll('[data-step]'))b.disabled=true;
-      content.replaceChildren();
+      content.innerHTML=cinemaSkeleton('usage','Loading usage');
     }
     try{
       const info=await request('usage?period='+this.period+(date?'&date='+encodeURIComponent(date):''),undefined,job);
       if(this.job!==job||!this.isConnected||!this.panel.open)return;
       status.textContent=info.warning;
+      content.classList.toggle('refreshing',quiet);
       this.draw(info);
       if(!this.index)this.timer=setTimeout(()=>{
         if(this.closest('dialog[open]')&&this.getClientRects().length)this.load(null,true);
       },15000);
     }catch{
       if(job!==this.job||!this.isConnected||!this.panel.open)return;
+      if(!quiet)content.replaceChildren();
       status.innerHTML='Couldn’t refresh usage. <button>Try again</button>';
       status.querySelector('button').dataset.date=date||'';
     }
@@ -71,24 +73,30 @@ customElements.define('stream-usage',class extends HTMLElement{
     const content=this.querySelector('.usage-results');
     const focused=content.contains(document.activeElement)?document.activeElement:null;
     const current=focused?.dataset.date,server=focused?.closest('.usage-server')?.dataset.server;
+    const more=content.querySelector('.usage-more');
     const expanded=new Set([...content.querySelectorAll('details[open]')].map(el=>el.dataset.server));
     const count=Math.min(6,periods.length),start=Math.min(Math.max(0,this.index-2),periods.length-count);
     const range=periods.slice(start,start+count).reverse();
     const max=Math.max(1,...range.map(p=>p.bytes));
     const chart=range.length>1?`<div class="usage-chart">${range.map(p=>`<button data-date="${esc(p.id)}" aria-pressed="${p.id===selected}" aria-label="${this.label(p.id)}, ${videoData(p.bytes)}">
-      <svg viewBox="0 0 24 60" width="24" height="60" aria-hidden="true"><rect width="24" y="${60-Math.max(2,p.bytes/max*60)}" height="${Math.max(2,p.bytes/max*60)}" rx="3" fill="currentColor"/></svg>${this.label(p.id,true)}</button>`).join('')}</div>`:'';
+      <svg viewBox="0 0 24 60" width="24" height="60" aria-hidden="true"><rect width="24" y="${60-Math.max(2,p.bytes/max*60)}" height="${Math.max(2,p.bytes/max*60)}" rx="6" fill="currentColor"/></svg>${this.label(p.id,true)}</button>`).join('')}</div>`:'';
     const rows=Object.entries(servers).sort((a,b)=>b[1].bytes-a[1].bytes);
-    const speed=r=>r.ms>0&&r.bytes>r.discarded?((r.bytes-r.discarded)*.008/r.ms).toFixed(1)+' Mbps':'—';
+    const speed=r=>r.ms>0&&r.bytes>r.discarded?((r.bytes-r.discarded)*.008/r.ms).toFixed(1)+' Mbps':'N/A';
     const line=(label,value)=>`<div><span>${label}</span><strong>${value}</strong></div>`;
     const breakdown=r=>line('Discarded data',videoData(r.discarded))+line('Retry traffic',videoData(r.retryBytes))+line('Retries',r.retries.toLocaleString());
-    content.innerHTML=chart+`<div class="usage-figures">${line('Streamed data',videoData(total.bytes))}${total.reads?breakdown(total):''}</div>`+
+    content.innerHTML=`<div class="usage-total"><span>Streamed data</span><strong>${videoData(total.bytes)}</strong></div>${chart}`+
       (rows.length?`<div class="usage-head"><span>Server</span><span>Avg. speed</span><span>Data</span></div>
       ${rows.map(([name,row])=>`<details class="usage-server" data-server="${esc(name)}" ${expanded.has(name)?'open':''}>
         <summary><strong>${esc(moviePlaybackLabels[name]||'Other')}</strong><span>${speed(row)}</span><span>${videoData(row.bytes)}</span><img src="/icons/cinema-chevron-right.svg" alt=""></summary>
         <div class="usage-figures">${breakdown(row)}${line('Failed requests',row.failed+' of '+row.reads)}</div>
       </details>`).join('')}`:'<p>No streaming activity this period.</p>')+
-      `<p>Tracking since ${this.label(since)} using the Pixel’s local time. Audio and video only.</p>
-      <p>Discarded data was downloaded but unusable. Retry traffic can include recovered video. Both are included in the total. Speed measures usable data during active downloads.</p>`;
+      `<details class="usage-more" ${more?.open?'open':''}>
+        <summary>Usage details<img src="/icons/cinema-chevron-right.svg" alt=""></summary>
+        ${total.reads?'<div class="usage-figures">'+breakdown(total)+'</div>':''}
+        <p>Audio and video since ${this.label(since)}, in the server’s local time.</p>
+        ${total.reads?'<p>Totals include retries and unusable downloads. Speed counts usable data during active downloads.</p>':''}
+      </details>`;
+    if(more?.contains(focused))content.querySelector('.usage-more summary').focus({preventScroll:true});
     if(server)content.querySelector('[data-server="'+CSS.escape(server)+'"] summary')?.focus({preventScroll:true});
     if(current)content.querySelector('[data-date="'+CSS.escape(current)+'"]')?.focus({preventScroll:true});
   }

@@ -2,11 +2,12 @@ import fs from 'node:fs';import path from 'node:path';import {RemoteError} from 
 const text=(v,n=180)=>String(v||'').replace(/[\x00-\x1f]/g,' ').trim().slice(0,n);
 const number=(v,max)=>Number.isInteger(Number(v))&&Number(v)>=0&&Number(v)<=max?Number(v):null;
 export function watchMedia(input,url){
- const u=new URL(movieURL(url)),route=providerRoute(u),source=route?.source||(['cinejoy.pk','www.cinejoy.pk'].includes(u.hostname)?'cinejoy':u.hostname==='www.movy.sc'?'movy':u.hostname==='aether.st'?'aether':null);if(!source)return null;
+ const u=new URL(movieURL(url));
+ const route=providerRoute(u),source=route?.source||(['cinejoy.pk','www.cinejoy.pk'].includes(u.hostname)?'cinejoy':u.hostname==='www.movy.sc'?'movy':u.hostname==='aether.st'?'aether':null);if(!source)return null;
  const match=route?.match||u.pathname.match(source==='aether'?/^\/media\/tmdb-(movie|tv)-([1-9]\d{0,9})(?:-[^/]+)?(?:\/([1-9]\d{0,9})\/([1-9]\d{0,9}))?\/?$/:source==='movy'?/^\/(movie|tv)\/([1-9]\d{0,9})(?:\/(\d{1,3})\/(\d{1,4}))?\/?$/:/^\/(movie|watch\/movie|watch\/tv)\/([1-9]\d{0,9})(?:\/(\d{1,3})\/(\d{1,4}))?\/?$/);if(!match)return null;
  const type=['movie','watch/movie'].includes(match[1])?'movie':'tv',id=match[2],meta=input||{};if(meta.id!==undefined&&(String(meta.id)!==id||meta.type!==type))throw new RemoteError('The saved title does not match this video.');
  const season=type==='tv'?number(source==='aether'?meta.season:match[3],999):null,episode=type==='tv'?number(source==='aether'?meta.episode:match[4],9999):null;if(type==='tv'&&(season===null||episode===null||episode<1))return null;
- const catalogSource=['cinejoy','movy','aether','sweetfox','cinelite','shuttletv'].includes(meta.source)?meta.source:['dulo','fourmovie'].includes(source)?'cinejoy':source;
+ const catalogSource=['cinejoy','movy','aether','sweetfox','cinelite','shuttletv','tmdb'].includes(meta.source)?meta.source:['dulo','fourmovie'].includes(source)?'cinejoy':source;
  const key=type==='movie'?'movie:'+id:'tv:'+id+':'+season+':'+episode;
  return {key,id,type,source:catalogSource,provider:source,title:text(meta.title),year:/^\d{4}$/.test(meta.year||'')?meta.year:'',synopsis:text(meta.synopsis,1800),rating:normalizeRating(meta.rating),genres:[...new Set((Array.isArray(meta.genres)?meta.genres:[]).filter(n=>Number.isInteger(n)&&n>0))].slice(0,12),posterURL:posterPath(meta.posterURL)?meta.posterURL:null,season,episode,episodeTitle:text(meta.episodeTitle),page:route?u.href:u.origin+u.pathname};
 }

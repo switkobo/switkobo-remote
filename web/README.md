@@ -56,7 +56,7 @@ explains where to find the code on different app versions.
 
 ## Play on TV
 
-Open **Play on TV** to search supported catalogs or paste a compatible HTTPS video page. Only play media you’re authorized to access.
+Open **Cinema** to browse or search. Tap **+** beside search to choose a file or paste a compatible HTTPS video page. Only play media you’re authorized to access.
 
 **Pixel host.** Keep the Pixel on the TV’s Wi-Fi. The PC can be off. The Termux runtime needs FFmpeg on PATH, Chromium in the Termux prefix, and the matching Playwright and playwright-core packages in ~/pixel-tv/node_modules. The Windows deployment keeps these dependencies on the phone. It only updates the app. Use 480p first. Subtitles rendered into the video require extra CPU.
 
@@ -67,10 +67,25 @@ Open **Play on TV** to search supported catalogs or paste a compatible HTTPS vid
 - **Recovery** retries from about 12 seconds earlier after a likely buffer interruption if the TV still identifies the same stream. Further attempts require 45 seconds of playback progress, with a maximum of three recoveries per session. Manual quality stays locked.
 - **Buffering** targets up to two minutes ahead, limited by segment size, connection speed and memory. If the reserve runs low during a sustained slowdown, the helper can pause the TV and resume when about 20 seconds are ready. During temporary gaps the helper can send MPEG-TS padding for up to a minute. The TV may still close its player.
 - **Server fallback** can check the other Movy or Cinejoy server during a prolonged automatic pause for a catalog title. A switch requires the same title and episode, runtime within three seconds, enough buffered video and a matching manually selected resolution. The original subtitles and delay carry over. Switching reopens the player and can briefly interrupt playback. Pasted links stay on their original server.
-- **History** and **Continue watching** use checkpoints stored by the helper. The remote can resume a saved title once its source is available. History is shared by phones using the same helper.
+- **History** and **Continue watching** use checkpoints stored by the helper. The remote can resume a saved title once its source is available. Phones using the same profile share progress. Each series has one history row and separate checkpoints for each episode.
 - **Subtitles** supports source tracks, imported SRT/VTT files, and timing adjustments. For optional online search, copy `.env.example` to `.env` in `web/` and set `WYZIE_API_KEY` on the PC. One key serves all connected devices.
 
 Catalogs, poster images, online subtitle search, and streaming sources depend on external services. Ordinary remote buttons use the local connection. If video fails while remote commands still work, try an available lower quality or another compatible source.
+
+## Cinema profiles
+
+Open Cinema and choose a profile. Tap the profile avatar to create, edit or switch profiles. Each browser remembers its selection. The first profile, **Home**, keeps your existing watch history. Saved titles appear in **My list**. Clearing history keeps the watchlist. A playback session records progress for the profile that started it.
+
+Profiles are for a trusted household. Anyone with remote access can switch profiles without a PIN. The TV, active playback, playback controls and data usage remain shared.
+
+### Optional TMDB catalogue
+
+1. Obtain an [API Read Access Token](https://www.themoviedb.org/settings/api). Review [TMDB's terms and attribution requirements](https://developer.themoviedb.org/docs/faq).
+2. Set `TMDB_READ_TOKEN` in the helper’s private `.env`. On a Pixel, use the persistent helper data directory (`SWITKOBO_DATA_DIR`) so the token survives deployments. The helper also accepts an environment variable or a `.env` alongside `server.mjs`. Keep it out of Git and the public folder.
+3. Restart the helper when nobody is watching. Choose a streaming region in Profiles. The server default is `TMDB_REGION` (NG if unset). Each profile can change its own region.
+4. Open **Services** and select a streaming service. Scroll to load more titles. Subscription availability comes from JustWatch via TMDB. Studio and network filters show production or network credits independent of regional availability. They cannot certify that every title is an exclusive original.
+
+Playback sources are separate. TMDB provides metadata, never video.
 
 ## Private data
 

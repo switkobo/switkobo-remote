@@ -43,7 +43,11 @@ Choose **Control Pixel** to open scrcpy on the same trusted Wi-Fi. The window ac
 
 The manager uses the portable scrcpy distribution in %LOCALAPPDATA%\SwitkoboManager\scrcpy and a separate local ADB service on port 5039. The adjacent pixel-serial file holds the expected Android serial. The manager checks it before starting scrcpy. The pixel-port file stores the last successful wireless debugging port. Android must authorize this PC.
 
-If Android changes the port and mDNS discovery misses it, use USB scrcpy to open Developer options → Wireless debugging. Enable it on your trusted network if needed. Enter the port from **IP address & Port** in the dashboard prompt. Keep the pairing code private. The dashboard first tries the saved port, then requests the Pixel's Android TLS service directly and checks ADB discovery. It verifies the serial before opening scrcpy.
+When you choose **Control Pixel**, Manager requests the current Android wireless debugging port over the paired SSH connection. The Pixel reads Android’s TLS port or checks the local debugging announcement. Windows checks the serial before opening the screen. The port is never included in the TV remote API, dashboard QR or backups.
+
+If reporting is unavailable, Manager tries the last working port, a direct discovery request and ADB discovery. If all fail, check that Wireless debugging is enabled on the trusted Wi-Fi and enter the port from **IP address & port**. Keep the pairing code private. Port reporting cannot enable debugging, approve a new network or restore revoked authorization.
+
+For an older installation, rebuild Manager and run `./manager/update-wireless.ps1 -Port 12345` once from PowerShell with the current debugging port, or omit the port with authorized USB. Unlock the paired Pixel and leave Termux at an empty shell prompt. The script transfers the manager files over ADB, verifies the archive and replaces the SSH command handler without restarting TV Remote. Verify with **Control Pixel**. The previous handler remains in `~/pixel-tv/manager/control.mjs.before-wireless`.
 
 ### After a Pixel restart
 

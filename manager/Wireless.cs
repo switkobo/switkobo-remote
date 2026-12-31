@@ -121,17 +121,27 @@ partial class Manager {
         if(serial.Length==0)throw new Exception("Missing Pixel serial number.");
         string ip=Resolve();
         if(manual!=0)return TryPixel(ip,manual,serial);
-        int saved=File.Exists(PortFile)?PixelPort(File.ReadAllText(PortFile)):0;
-        if(TryPixel(ip,saved,serial))return true;
-        int direct=DirectPort(ip,serial);
-        if(direct!=saved && TryPixel(ip,direct,serial))return true;
+        var tried=new System.Collections.Generic.HashSet<int>();
+        Func<int,bool> open=port=>port>0 && tried.Add(port) && TryPixel(ip,port,serial);
+        // Ask the paired host at click time, even after a successful dashboard refresh.
+        int reported=0;
+        try{
+            object value;
+            if(Query("wireless",null,ip).TryGetValue("port",out value))
+                reported=PixelPort(Convert.ToString(value));
+        }catch(Exception){
+            // Earlier Pixel managers don't support the wireless command.
+        }
+        if(open(reported))return true;
+        if(File.Exists(PortFile) && open(PixelPort(File.ReadAllText(PortFile))))return true;
+        if(open(DirectPort(ip,serial)))return true;
         foreach(string line in Adb("mdns services").Split('\n')){
             if(!line.StartsWith("adb-"+serial+"-",StringComparison.OrdinalIgnoreCase)||!line.Contains("_adb-tls-connect._tcp"))continue;
             var parts=line.Trim().Split(' ','\t');
             string endpoint=parts[parts.Length-1];
             if(!endpoint.StartsWith(ip+":",StringComparison.Ordinal))continue;
             int port=PixelPort(endpoint.Substring(ip.Length+1));
-            if(port!=saved && port!=direct && TryPixel(ip,port,serial))return true;
+            if(open(port))return true;
         }
         return false;
     }

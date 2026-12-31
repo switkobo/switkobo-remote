@@ -157,18 +157,18 @@ export class CastManager{
     this.preview?.close();
     this.preview=new PlayerPreview(this,media);
   }
-  start(input,{actor='client',localSource=null}={}){
+  start(input,{actor='client',localSource=null,library=this.library}={}){
     const url=localSource?null:movieURL(input.url),auto=!localSource&&(input.quality==null||input.quality==='auto'),quality=auto?(input.media?.title?720:480):input.quality??480;
     if(![360,480,720,1080,2160].includes(quality))throw new RemoteError('Choose a supported video quality.');
     if(this.finishing||this.active())throw new RemoteError('Stop the current movie before opening another.',409);
     if(!this.store.data.profile)throw new RemoteError('Connect a TV first.');
     const address=this.store.data.profile.address,local=this.adapter(address);
     if(!local)throw new RemoteError('The remote server and TV need to be on the same home network.');
-    const media=localSource?null:watchMedia(input.media,url),saved=media?this.library?.entries.get(media.key):null;
+    const media=localSource?null:watchMedia(input.media,url),saved=media?library?.entries.get(media.key):null;
     if(media&&!media.posterURL&&saved?.media?.posterURL)media.posterURL=saved.media.posterURL;
     const retry=this.data.state==='error'&&media&&media.key===this.watch?.key;
     this.probe?.abort();
-    this.watch=media;this.library?.begin(media);this.confirmed=null;this.freshCheckpoint=true;this.lastCheckpoint=0;this.checkpointFingerprint='';
+    this.watch=media;this.sessionLibrary=library;library?.begin(media);this.confirmed=null;this.freshCheckpoint=true;this.lastCheckpoint=0;this.checkpointFingerprint='';
     this.resume=input.restart?null:saved&&!saved.completed?saved:null;
     // A short lead-in can avoid reopening the exact segment a TV rejected.
     const lead=input.resumeLead??(retry?12:0);
@@ -831,10 +831,10 @@ export class CastManager{
     this.confirmed={...this.data,subtitleLabel:this.data.subtitles.find(s=>s.id===this.data.subtitle)?.label||''};this.saveProgress(force);
   }
   saveProgress(force=false,ended=false){
-    if(!this.library||!this.confirmed||(!force&&Date.now()-this.lastCheckpoint<10000))return;
+    if(!this.sessionLibrary||!this.confirmed||(!force&&Date.now()-this.lastCheckpoint<10000))return;
     const fingerprint=[Math.floor(this.confirmed.position),this.confirmed.duration,this.confirmed.subtitleLabel,this.confirmed.quality].join(':');if(!force&&fingerprint===this.checkpointFingerprint)return;this.checkpointFingerprint=fingerprint;
     if(this.meter)this.confirmed.usage=this.meter.usage();
-    this.library.record(this.watch,(this.data.adaptive||this.data.fellBack||this.data.quality>1080)?{...this.confirmed,quality:this.requestedQuality>1080?720:this.requestedQuality}:this.confirmed,{fresh:this.freshCheckpoint,ended});this.freshCheckpoint=false;this.lastCheckpoint=Date.now();
+    this.sessionLibrary.record(this.watch,(this.data.adaptive||this.data.fellBack||this.data.quality>1080)?{...this.confirmed,quality:this.requestedQuality>1080?720:this.requestedQuality}:this.confirmed,{fresh:this.freshCheckpoint,ended});this.freshCheckpoint=false;this.lastCheckpoint=Date.now();
   }
   auditControl(action,actor){
     this.controlRequests??=[];this.controlRequests.push({action,actor:['phone','browser','pc-client','client'].includes(actor)?actor:'client',at:new Date().toISOString()});if(this.controlRequests.length>16)this.controlRequests.shift();this.recordDiagnostics('control-request',true);

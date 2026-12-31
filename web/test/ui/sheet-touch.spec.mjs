@@ -17,7 +17,7 @@ test('keyboard viewport changes keep visible link-form and player controls align
  await page.evaluate(()=>window.__resizeKeyboard(innerHeight));await expect(page.locator('#cast-title')).toHaveText('Interstellar');await expect(page.locator('#cast-toggle')).toBeEnabled();
  await tapCenter(page,'#cast-toggle');await expect(page.locator('#cast-status')).toHaveText('Paused');
  const controls=await(await request.get('/__test/commands')).json();expect(controls).toEqual([{cast:'pause'}]);
- await tapCenter(page,'#cinema-remote');await expect(page.locator('#sheet')).not.toBeVisible();await page.locator('#play-on-tv').click();await expect(page.locator('#cast-status')).toHaveText('Paused');
+ await tapCenter(page,'#close-sheet');await expect(page.locator('#sheet')).not.toBeVisible();await page.locator('#play-on-tv').click();await expect(page.locator('#cast-status')).toHaveText('Paused');
 });
 test('the transparent area above the visible panel cannot activate remote controls underneath',async({page,request})=>{
  await page.locator('#play-on-tv').click();const b=await page.locator('.sheet-panel').boundingBox();

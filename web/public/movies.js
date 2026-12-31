@@ -57,16 +57,33 @@ function catalogBack(){
 }
 function usableMovieRating(item){const r=item?.rating;return r?.source==='tmdb'&&typeof r.value==='number'&&Number.isFinite(r.value)&&r.value>0&&r.value<=10&&Number.isSafeInteger(r.votes)&&r.votes>0&&r.votes<=1000000000?r:null;}
 function movieRatingLabel(item){const r=usableMovieRating(item);return r?'TMDB '+(item.type==='tv'?'series':'movie')+' rating '+r.value.toFixed(1)+' out of 10, based on '+new Intl.NumberFormat().format(r.votes)+' '+(r.votes===1?'vote':'votes'):'';}
+// Match the space used by each Cinema view without adding focusable controls.
+function cinemaSkeleton(kind,label){
+ const lines='<span class="sk-lines"><i></i><i></i><i></i></span>';
+ const posters='<span class="sk-posters">'+'<i></i>'.repeat(kind==='grid'?2:4)+'</span>';
+ let shapes;
+ if(kind==='home'||kind==='service'){
+  shapes='<span class="sk-feature">'+lines+'<span class="sk-actions"><i></i><i></i></span></span>';
+  shapes+='<i class="sk-heading"></i>'+posters;
+ }else if(kind==='grid'||kind==='list'){
+  shapes=(kind==='list'?'<i class="sk-heading"></i>':'')+posters;
+ }else if(kind==='summary')shapes=lines;
+ else if(kind==='region')shapes='<i></i>';
+ else if(kind==='subtitles')shapes=('<span class="sk-row">'+lines+'</span>').repeat(3);
+ else if(kind==='usage')shapes=lines+'<i class="sk-chart"></i>'+lines;
+ else shapes=('<span class="sk-row"><i></i>'+lines+'</span>').repeat(4);
+ return '<span class="cinema-skeleton sk-'+kind+'" role="status"><span class="sr-only">'+esc(label)+'</span><span aria-hidden="true">'+shapes+'</span></span>';
+}
 function movieRatingHTML(item,detail=false){
  const r=usableMovieRating(item);if(!r)return '';
  return '<span class="movie-rating" role="img" aria-label="'+esc(movieRatingLabel(item))+'"><img src="/icons/cinema-star.svg" alt=""><span class="rating-number"><strong>'+r.value.toFixed(1)+'</strong><span class="rating-scale">/10</span></span><span class="rating-source">TMDB'+(detail&&item.type==='tv'?' series':'')+'</span>'+(detail?'<span class="rating-votes">'+new Intl.NumberFormat().format(r.votes)+' '+(r.votes===1?'vote':'votes')+'</span>':'')+'</span>';
 }
 function catalogSearchHTML(){
- return '<button id="catalog-current" class="catalog-current" hidden><img src="/icons/cinema-play.svg" alt=""><span></span><img src="/icons/cinema-chevron-right.svg" alt=""></button><form id="movie-search-form" class="movie-search-form" role="search"><label class="sr-only" for="movie-search">Title</label><div class="movie-search-field"><img src="/icons/cinema-search.svg" alt=""><input id="movie-search" type="search" placeholder="Search movies and series" autocomplete="off" maxlength="100" enterkeyhint="search" value="'+esc(catalogUI.draft)+'"><button id="movie-search-clear" type="button" aria-label="Clear title" hidden><img src="/icons/cinema-x.svg" alt=""></button><button id="movie-search-submit" type="submit" aria-label="Search titles"><img src="/icons/cinema-arrow-right.svg" alt=""></button></div><div class="catalog-filters"><div><label for="catalog-source">Search in</label><select id="catalog-source">'+Object.entries(sourceLabels).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('')+'</select></div><div><label for="catalog-type">Show</label><select id="catalog-type"><option value="all">All titles</option><option value="movie">Movies</option><option value="tv">Series</option></select></div></div></form><p id="catalog-upgrade-help" class="catalog-status" hidden>Restart the remote server after watching to enable the new sources and series.</p><p id="movie-search-status" class="catalog-status" role="status"></p><button type="button" class="secondary-action wide" id="search-fallback" hidden></button><div id="movie-results" class="movie-results" aria-label="Search results"></div>';
+ return '<button id="catalog-current" class="catalog-current" hidden><img src="/icons/cinema-play.svg" alt=""><span></span><img src="/icons/cinema-chevron-right.svg" alt=""></button><form id="movie-search-form" class="movie-search-form" role="search"><label class="sr-only" for="movie-search">Title</label><div class="title-search-row"><div class="movie-search-field"><img src="/icons/cinema-search.svg" alt=""><input id="movie-search" type="search" placeholder="Search titles" autocomplete="off" maxlength="100" enterkeyhint="search" value="'+esc(catalogUI.draft)+'"><button id="movie-search-clear" type="button" aria-label="Clear title" hidden><img src="/icons/cinema-x.svg" alt=""></button><button id="movie-search-submit" type="submit" aria-label="Search titles"><img src="/icons/cinema-arrow-right.svg" alt=""></button></div><button id="catalog-paste" type="button" title="Add video" aria-label="Add video"><img src="/icons/cinema-plus.svg" alt=""></button></div><div class="catalog-filters"><div><label for="catalog-source">Search in</label><select id="catalog-source">'+Object.entries(discoveryLabels).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('')+'</select></div><div><label for="catalog-type">Show</label><select id="catalog-type"><option value="all">All titles</option><option value="movie">Movies</option><option value="tv">Series</option></select></div></div></form><p id="catalog-upgrade-help" class="catalog-status" hidden>Restart the remote server after watching to enable the new sources and series.</p><p id="movie-search-status" class="catalog-status" role="status"></p><button type="button" class="secondary-action wide" id="search-fallback" hidden></button><div id="movie-results" class="movie-results" aria-label="Search results"></div>';
 }
 function catalogDetailHTML(){
  const item=catalogUI.selected,tv=item.type==='tv';
- return '<div class="movie-preview"><div class="movie-art" data-poster-key="'+esc(catalogKey(item))+'" data-size="large"><img class="poster-fallback" src="/icons/cinema-film.svg" alt=""></div><div class="movie-preview-heading"><h3>'+esc(item.title)+'</h3><p>'+esc(item.year||'Year unavailable')+' '+(tv?'Series':'Movie')+'</p><div id="movie-rating">'+movieRatingHTML(item,true)+'</div></div></div><p id="movie-synopsis" class="movie-synopsis"></p><button type="button" id="synopsis-more" aria-expanded="false" hidden>Read more</button><p id="movie-detail-error" class="catalog-status" role="status"></p><button type="button" id="change-server" class="wide" hidden>Choose another server</button>'+
+ return '<div class="movie-preview"><div class="movie-art" data-poster-key="'+esc(catalogKey(item))+'" data-size="large"><img class="poster-fallback" src="/icons/cinema-film.svg" alt=""></div>'+(personalCinema()&&item.source==='tmdb'?'<div class="trailer-space"></div>':'')+'<div class="movie-preview-heading"><h3>'+esc(item.title)+'</h3><p>'+esc(item.year||'Year unavailable')+' '+(tv?'Series':'Movie')+'</p><div id="movie-rating">'+movieRatingHTML(item,true)+'</div></div></div><p id="movie-synopsis" class="movie-synopsis"></p><button type="button" id="synopsis-more" aria-expanded="false" hidden>Read more</button><p id="movie-detail-error" class="catalog-status" role="status"></p><button type="button" id="change-server" class="wide" hidden>Choose another server</button>'+
  (tv?'<button type="button" id="preview-episodes"><img src="/icons/cinema-list.svg" alt="">Browse episodes</button><div class="episode-options"><div><label for="movie-season">Season</label><select id="movie-season"></select></div><div><label for="movie-episode">Episode</label><select id="movie-episode"></select></div></div><p id="movie-episode-help" class="catalog-status" role="status"></p><button id="movie-episodes-retry" class="secondary-action wide" hidden>Try loading episodes again</button>':'')+
  '<div class="movie-options"><div><label for="movie-provider">Play using</label><select id="movie-provider">'+(nativePlayback?'':'<option value="auto">Automatic</option>')+''+Object.entries(playbackLabels(tv?'tv':'movie')).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('')+'</select></div><div><label for="movie-preview-quality">Quality</label><select id="movie-preview-quality"><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option></select></div></div><button id="movie-play" class="primary wide"><img src="/icons/cinema-play.svg" alt="">'+(tv?'Play episode on TV':'Play on TV')+'</button><p id="movie-play-help" class="cast-footnote"></p>';
 }
@@ -83,19 +100,30 @@ window.renderCatalog=function(){
   $('#sheet-title').textContent=catalogUI.mode==='search'?'Play on TV':catalogUI.mode==='replace'?'Replace the current video?':'Title preview';
   if(catalogUI.mode==='search'){
    if(!$('#movie-search')){
-   $('#sheet-body').innerHTML=catalogSearchHTML();const input=$('#movie-search');input.oninput=()=>{catalogUI.draft=input.value;$('#movie-search-clear').hidden=!input.value;$('#movie-search-submit').disabled=catalogUI.busy&&input.value.trim()===catalogUI.query;};
+   $('#sheet-body').innerHTML=catalogSearchHTML();const input=$('#movie-search');input.oninput=event=>{catalogUI.draft=input.value;$('#movie-search-clear').hidden=!input.value;$('#movie-search-submit').disabled=catalogUI.busy&&input.value.trim()===catalogUI.query;liveInput(input,event);};
+   if(personalCinema()){searchFilters($('#movie-search-form'));input.oncompositionend=()=>liveInput(input,{});}
    input.autocapitalize='none';input.spellcheck=false;
    $('.movie-search-field').onclick=event=>{if(event.target===input||event.target.closest('button'))return;window.remoteMotion?.settleSurface();input.focus({preventScroll:true});};
-   $('#movie-search-clear').onclick=()=>{catalogUI.draft='';catalogUI.query='';catalogUI.searchSequence++;catalogUI.busy=false;catalogUI.results=[];catalogUI.searched=false;catalogUI.error='';catalogChanged();$('#movie-search').focus();};
+   $('#movie-search-clear').onclick=()=>{cancelTyping();catalogUI.draft='';catalogUI.query='';catalogUI.searchSequence++;catalogUI.busy=false;catalogUI.results=[];catalogUI.searched=false;catalogUI.error='';catalogChanged();$('#movie-search').focus();};
+   $('#catalog-paste').onclick=openVideoInput;
    $('#movie-search-form').onsubmit=e=>{e.preventDefault();void searchMovies();};$('#catalog-source').value=searchSource;$('#catalog-type').value=searchType;
    for(const [selector,kind] of [['#catalog-source','source'],['#catalog-type','type']])$(selector).onchange=e=>{catalogUI.draft=input.value;catalogUI.searchSequence++;catalogUI.busy=false;catalogUI.results=[];catalogUI.searched=false;catalogUI.error='';if(kind==='source'){searchSource=e.target.value;storage.set('remote-search-source',searchSource);}else{searchType=e.target.value;storage.set('remote-search-type',searchType);}catalogChanged();if(catalogUI.draft.trim().length>=2)void searchMovies();};
    $('#catalog-current').onclick=()=>{castScreen='player';castSheetSignature='';window.renderCast();};
    }
    if($('#movie-search').value!==catalogUI.draft)$('#movie-search').value=catalogUI.draft;
-   const results=$('#movie-results');results.innerHTML=catalogUI.results.map(item=>'<button id="'+resultID(item)+'" class="movie-result" data-key="'+esc(catalogKey(item))+'" aria-label="Preview '+esc(item.title)+(item.year?' ('+esc(item.year)+')':'')+(movieRatingLabel(item)?', '+esc(movieRatingLabel(item)):'')+'"><span class="movie-art"'+(item.poster?' data-poster-key="'+esc(catalogKey(item))+'"':'')+'><img class="poster-fallback" src="/icons/cinema-film.svg" alt=""></span><strong>'+esc(item.title)+'</strong><small>'+esc(item.year||'Year unavailable')+' '+(item.type==='tv'?'Series':'Movie')+'</small>'+movieRatingHTML(item)+'</button>').join('');
-   results.onclick=e=>{const target=e.target.closest('.movie-result');if(target)void previewMovie(target.dataset.key);};
+   const results=$('#movie-results');results.innerHTML=personalCinema()&&catalogUI.busy?cinemaSkeleton('search','Searching for titles'):personalCinema()?catalogUI.results.map(matchRow).join(''):catalogUI.results.map(item=>'<button id="'+resultID(item)+'" class="movie-result" data-key="'+esc(catalogKey(item))+'" aria-label="Preview '+esc(item.title)+(item.year?' ('+esc(item.year)+')':'')+(movieRatingLabel(item)?', '+esc(movieRatingLabel(item)):'')+'"><span class="movie-art"'+(item.poster?' data-poster-key="'+esc(catalogKey(item))+'"':'')+'><img class="poster-fallback" src="/icons/cinema-film.svg" alt=""></span><strong>'+esc(item.title)+'</strong><small>'+esc(item.year||'Year unavailable')+' '+(item.type==='tv'?'Series':'Movie')+'</small>'+movieRatingHTML(item)+'</button>').join('');
+   results.onclick=e=>{const target=e.target.closest('.movie-result');if(target){rememberQuery(catalogUI.query);void previewMovie(target.dataset.key);}};
   }else if(catalogUI.mode==='detail'){
    $('#sheet-body').innerHTML=catalogDetailHTML();
+   if(personalCinema()){
+    const buttons=document.createElement('div');buttons.className='feature-buttons';
+    $('.movie-preview').after(buttons);buttons.append($('#movie-play'));
+    const options=$('.movie-options'),details=document.createElement('details');
+    details.className='play-options';
+    details.innerHTML='<summary>'+cinemaIcon('quality')+'Playback options'+cinemaIcon('chevron-down')+'</summary>';
+    options.before(details);details.append(options);
+    $('#change-server').addEventListener('click',()=>{details.open=true;});
+   }
    $('#movie-provider').value=movieProvider;$('#movie-provider').onchange=e=>{movieProvider=e.target.value;catalogUI.detailError='';window.renderCast();};
    $('#movie-preview-quality').value=movieQuality;$('#movie-preview-quality').onchange=e=>{movieQuality=e.target.value;storage.set('remote-movie-quality',movieQuality);};$('#movie-play').onclick=()=>playCatalogSelection(false);
    if(catalogUI.selected.type==='tv'){
@@ -104,6 +132,24 @@ window.renderCatalog=function(){
   }else{
    const pending=catalogUI.pending,current=snapshot?.cast?.title||'the current video';
    $('#sheet-body').innerHTML='<p class="catalog-replace-copy">This will stop '+esc(current)+' on your TV and play '+esc(pending?.title||'the selected video')+'.</p><button id="movie-replace" class="primary wide">Play on TV</button><button id="movie-keep" class="catalog-back wide">Keep watching</button>';
+   if(personalCinema()){
+    const incoming=pending?.presentation||pending?.media;
+    const title=incoming?.title||pending?.title||'the selected video';
+    const body=$('#sheet-body'),tray=document.createElement('div');
+    tray.className='switch-tray';
+    const playing=snapshot?.cast;
+    const art=playing?.artwork||playing?.subtitleMedia;
+    const progress=playing?.position>0?castTime(playing.position)+(playing.duration?' / '+castTime(playing.duration):''):'';
+    const info=pending?.season&&pending?.episode?'Season '+pending.season+'   Episode '+pending.episode:incoming?.year||'';
+    const keep=$('#movie-keep'),start=$('#movie-replace');
+    tray.append(start,keep);
+    body.innerHTML='<div class="switch-art">'+(incoming?.poster?cover(incoming,true):'')+'<h3>'+esc(title)+'</h3>'+(info?'<span>'+esc(String(info))+'</span>':'')+'</div>';
+    body.append(tray);
+    start.innerHTML=cinemaIcon('play')+'Switch to this video';
+    keep.innerHTML=(art?.poster?'<span class="keep-poster" aria-hidden="true">'+cover(art)+'</span>':'')+'<span>Keep watching<strong>'+esc(current)+'</strong>'+(progress?'<small>'+progress+'</small>':'')+'</span>'+cinemaIcon('chevron-right');
+    start.insertAdjacentHTML('beforebegin','<p class="catalog-replace-copy">This will stop the current video on TV.</p>');
+    loadCatalogPosters();
+   }
    $('#movie-replace').onclick=()=>{if(catalogUI.pending?.replaceId!==snapshot?.cast?.id&&activeCast()){catalogUI.pending.replaceId=snapshot.cast.id;catalogChanged();return;}void startMovieSelection(catalogUI.pending,$('#movie-replace'),true);};
    $('#movie-keep').onclick=()=>{catalogUI.pending=null;catalogUI.mode=catalogUI.selected?'detail':'search';catalogUI.revision++;castScreen='player';castSheetSignature='';window.renderCast();};
   }
@@ -117,18 +163,54 @@ window.renderCatalog=function(){
   const current=$('#catalog-current');current.hidden=!activeCast();current.querySelector('span').textContent=(snapshot?.cast?.title||'Current video')+(snapshot?.cast?.state==='paused'?' (paused)':snapshot?.cast?.state==='playing'?' (now playing)':' (loading…)');
   $('#movie-search-clear').hidden=!catalogUI.draft;$('#movie-search-submit').disabled=!helperOnline||(catalogUI.busy&&catalogUI.draft.trim()===catalogUI.query);
   const alternate=$('#search-fallback'),nextSource=searchSource==='aether'?(nativePlayback?'cinejoy':'cinelite'):'aether';
-  alternate.hidden=!helperOnline||catalogUI.busy||!catalogUI.searched||catalogUI.results.length>0;
+  alternate.hidden=searchSource==='tmdb'||!helperOnline||catalogUI.busy||!catalogUI.searched||catalogUI.results.length>0;
   alternate.textContent='Search on '+sourceLabels[nextSource];
   alternate.onclick=()=>{const source=$('#catalog-source');source.value=nextSource;source.dispatchEvent(new Event('change',{bubbles:true}));};
-  const status=$('#movie-search-status');status.textContent=!helperOnline?'Cannot reach the remote server. Check your Wi-Fi connection.':catalogUI.error||(catalogUI.busy?'Searching '+sourceLabels[searchSource]+'…':!catalogUI.searched?'':catalogUI.results.length?catalogUI.results.length+' results from '+sourceLabels[searchSource]+' for “'+catalogUI.query+'”':'No titles found for “'+catalogUI.query+'”. Try another title or source.');status.classList.toggle('cast-loading',catalogUI.busy);
+  const status=$('#movie-search-status');status.textContent=!helperOnline?'Cannot reach the remote server. Check your Wi-Fi connection.':catalogUI.error||(catalogUI.busy?'Searching '+discoveryLabels[searchSource]+'…':!catalogUI.searched?'':catalogUI.results.length?catalogUI.results.length+' results from '+discoveryLabels[searchSource]+' for “'+catalogUI.query+'”':'No titles found for “'+catalogUI.query+'”. Try another title or source.');if(personalCinema()&&catalogUI.results.length&&!catalogUI.busy&&!catalogUI.error&&helperOnline)status.textContent='Top matches';
+  status.classList.toggle('cast-loading',catalogUI.busy&&!personalCinema());
+  if(personalCinema()&&catalogUI.busy)status.textContent='';
  }else if(catalogUI.mode==='detail'){
   const item=catalogUI.selected,tv=item.type==='tv',rating=movieRatingHTML(item,true),synopsis=item.synopsis||(catalogUI.detailBusy?'Loading description…':'No description supplied by this catalog.');
+  if(item.source==='tmdb'){
+   const line=$('.movie-preview-heading p'),facts=cinemaFacts(item,true,catalogUI.episodes.find(e=>e.number===catalogUI.episode));
+   if(line&&line.innerHTML!==facts)line.innerHTML=facts;
+  }
   if($('#movie-rating').innerHTML!==rating)$('#movie-rating').innerHTML=rating;
-  if($('#movie-synopsis').textContent!==synopsis){$('#movie-synopsis').textContent=synopsis;if(!catalogUI.detailBusy)window.remoteMotion?.value($('#movie-synopsis'));}
+  if(personalCinema()&&catalogUI.summaryBusy&&!item.synopsis){
+   const summary=$('#movie-synopsis');if(!summary.firstElementChild)summary.innerHTML=cinemaSkeleton('summary','Loading description');
+  }else if($('#movie-synopsis').textContent!==synopsis||$('#movie-synopsis').firstElementChild){$('#movie-synopsis').textContent=synopsis;if(!catalogUI.detailBusy)window.remoteMotion?.value($('#movie-synopsis'));}
   const more=$('#synopsis-more'),summary=$('#movie-synopsis');
   more.hidden=summary.textContent.length<145;
   summary.classList.toggle('short-summary',!more.hidden&&more.getAttribute('aria-expanded')==='false');
   more.onclick=()=>{const expand=summary.classList.toggle('short-summary');more.textContent=expand?'Read more':'Show less';more.setAttribute('aria-expanded',String(!expand));};
+  if(personalCinema()){
+   const error=$('#movie-detail-error'),failed=!!catalogUI.detailError&&snapshot.cast?.state==='error'&&catalogUI.detailError===snapshot.cast.message;
+   const preview=$('.movie-preview');
+   preview.classList.toggle('interrupted',failed);
+   if(failed){
+    let block=$('#recovery-copy');
+    if(!block){
+     block=document.createElement('section');block.id='recovery-copy';
+     block.innerHTML='<h3>Playback stopped</h3><div class="saved-point" hidden><progress aria-label="Saved progress"></progress></div>';
+     block.querySelector(".saved-point").before(error);
+     $('.feature-buttons').before(block);
+     $('.feature-buttons').after($('#change-server'));
+     $('#sheet-body').scrollTop=0;
+    }
+    const checkpoint=historyEntry(item,catalogUI.season,catalogUI.episode);
+    const point=block.querySelector('.saved-point');
+    point.hidden=!(checkpoint&&!checkpoint.completed&&checkpoint.position>=10&&checkpoint.duration>0);
+    if(!point.hidden){
+     const bar=point.querySelector('progress');
+     bar.max=checkpoint.duration;bar.value=checkpoint.position;
+     const label=castTime(checkpoint.position)+' of '+castTime(checkpoint.duration);
+     bar.setAttribute('aria-valuetext',label);
+    }
+   }else if($('#recovery-copy')){
+    const block=$('#recovery-copy');
+    block.before(error,$('#change-server'));block.remove();
+   }
+  }
   $('#movie-detail-error').textContent=catalogUI.detailError||'';$('#movie-detail-error').hidden=!catalogUI.detailError;
   const switcher=$('#change-server');
   switcher.hidden=!catalogUI.detailError||(tv&&!catalogUI.episode);
@@ -138,20 +220,69 @@ window.renderCatalog=function(){
    syncOptions($('#movie-episode'),catalogUI.episodes.map(e=>({value:e.number,label:e.number+'. '+e.title})),catalogUI.episode,catalogUI.episodesBusy?'Loading episodes…':'Choose an episode');
    $('#preview-episodes').disabled=catalogUI.detailBusy||catalogUI.episodesBusy||catalogUI.resolveBusy||!catalogUI.episode;
    $('#movie-season').disabled=catalogUI.detailBusy||catalogUI.resolveBusy||!item.seasons?.length;$('#movie-episode').disabled=catalogUI.resolveBusy||catalogUI.episodesBusy||!catalogUI.episodes.length;
-   const help=$('#movie-episode-help');help.textContent=catalogUI.episodeError||(catalogUI.detailBusy?'Loading seasons…':catalogUI.episodesBusy?'Loading episodes…':!catalogUI.detailBusy&&!item.seasons?.length?'No seasons were supplied. Try another source.':'');help.hidden=!help.textContent;$('#movie-episodes-retry').hidden=!catalogUI.episodeError;
+   const help=$('#movie-episode-help');help.textContent=catalogUI.episodeError||(catalogUI.detailBusy?'Loading seasons…':catalogUI.episodesBusy?'Loading episodes…':!catalogUI.detailBusy&&!item.seasons?.length?'No seasons were supplied. Try another source.':'');help.hidden=!help.textContent||(personalCinema()&&!catalogUI.episodeError&&(catalogUI.detailBusy||catalogUI.episodesBusy));$('#movie-episodes-retry').hidden=!catalogUI.episodeError;
   }
-  $('#movie-provider').disabled=catalogUI.startBusy||catalogUI.resolveBusy;renderPreviewQuality();$('#movie-play').disabled=catalogUI.startBusy||catalogUI.resolveBusy||!tvEnabled()||(tv&&(catalogUI.detailBusy||catalogUI.episodesBusy||!catalogUI.episodes.some(e=>e.number===catalogUI.episode)));
+  const resumable=personalCinema()&&historyEntry(item,catalogUI.season,catalogUI.episode);
+  $('#movie-provider').disabled=catalogUI.startBusy||catalogUI.resolveBusy;renderPreviewQuality();$('#movie-play').disabled=catalogUI.startBusy||catalogUI.resolveBusy||!tvEnabled()||(tv&&!resumable&&(catalogUI.detailBusy||catalogUI.episodesBusy||!catalogUI.episodes.some(e=>e.number===catalogUI.episode)));
   if(!catalogUI.startBusy)schedulePreview(!catalogUI.detailError&&movieProvider==='auto'&&!$('#movie-play').disabled&&!activeCast()
     ?{type:item.type,id:item.id,...(tv?{season:catalogUI.season,episode:catalogUI.episode}:{})}:null);
-  const playLabel=catalogUI.resolveBusy?'Finding on Aether…':window.movieResumeLabel?.(item,catalogUI.season,catalogUI.episode)||(tv?'Play episode on TV':'Play on TV');if(!catalogUI.startBusy&&$('#movie-play').textContent!==playLabel)$('#movie-play').innerHTML='<img src="/icons/cinema-play.svg" alt="">'+playLabel;
+  const playLabel=catalogUI.resolveBusy?'Finding on Aether…':window.movieResumeLabel?.(item,catalogUI.season,catalogUI.episode)||(resumable?.completed?'Watch again':$('#recovery-copy')?'Try again':tv?'Play episode on TV':'Play on TV');if(!catalogUI.startBusy&&$('#movie-play').textContent!==playLabel)$('#movie-play').innerHTML='<img src="/icons/cinema-play.svg" alt="">'+playLabel;
   $('#movie-play-help').textContent=!helperOnline?'Check that the remote server is running.':!tvEnabled()?'Connect to your TV from the remote header before playing.':'Play on '+(snapshot?.profile?.name||'Your TV');
  }else if($('#movie-replace'))$('#movie-replace').disabled=catalogUI.startBusy||!tvEnabled();
  if(anchor?.isConnected&&Number.isFinite(anchorTop))$('#sheet-body').scrollTop+=anchor.getBoundingClientRect().top-anchorTop;
 };
-async function searchMovies(){
- const query=$('#movie-search').value.trim();catalogUI.draft=query;if(query.length<2){catalogUI.error='Enter at least two characters.';catalogChanged();$('#movie-search').focus();return;}if(catalogUI.busy&&query===catalogUI.query)return;
- const sequence=++catalogUI.searchSequence,source=searchSource,type=searchType;document.activeElement?.blur();catalogUI.query=query;catalogUI.busy=true;catalogUI.error='';catalogUI.results=[];catalogUI.searched=true;catalogChanged();
- try{const data=await request('catalog/search',{query,source,type});if(sequence!==catalogUI.searchSequence)return;catalogUI.results=data.results.map(i=>({...i,source:i.source||source,type:i.type||'movie'}));}catch(e){if(sequence===catalogUI.searchSequence)catalogUI.error=e.message;}finally{if(sequence===catalogUI.searchSequence){catalogUI.busy=false;catalogChanged();}}
+let typingTimer,liveController;
+function cancelTyping(){
+ clearTimeout(typingTimer);
+ liveController?.abort();liveController=null;
+}
+function liveInput(input,event){
+ if(!personalCinema()||!finding)return;
+ cancelTyping();
+ const query=input.value.trim();
+ catalogUI.searchSequence++;
+ Object.assign(catalogUI,{busy:false,searched:query.length>=2,error:'',results:[],query:''});
+ if(query.length>=2)catalogUI.busy=true;
+ catalogChanged();
+ if(query.length<2||event.isComposing)return;
+ typingTimer=setTimeout(()=>{
+  if(input.isConnected&&sheet.open&&castScreen==='catalog'&&finding&&input.value.trim()===query)void searchMovies(true);
+ },330);
+}
+sheet.addEventListener('close',()=>{
+ clearTimeout(typingTimer);
+ if(personalCinema()&&catalogUI.busy&&!catalogUI.query){catalogUI.busy=false;catalogUI.searched=false;catalogUI.revision++;}
+});
+function searchFilters(form){
+ const controls=document.createElement('div');
+ controls.className='cinema-filter';controls.setAttribute('role','group');controls.setAttribute('aria-label','Filter titles');
+ controls.innerHTML=['all','movie','tv'].map((type,i)=>'<button type="button" data-search-type="'+type+'" aria-pressed="'+(type===searchType)+'">'+['All','Movies','Series'][i]+'</button>').join('');
+ controls.onclick=e=>{
+  const type=e.target.dataset.searchType;
+  if(!type||type===searchType)return;
+  cancelTyping();
+  for(const b of controls.children)b.setAttribute('aria-pressed',String(b.dataset.searchType===type));
+  const field=$('#catalog-type');field.value=type;field.dispatchEvent(new Event('change',{bubbles:true}));
+ };
+ form.append(controls);
+}
+function matchRow(item){
+ const genre=item.genres?.map(id=>cinemaGenres[item.type]?.[id]).find(Boolean);
+ return '<button id="'+resultID(item)+'" class="movie-result match-row" data-key="'+esc(catalogKey(item))+'" aria-label="Preview '+esc(item.title)+(item.year?' ('+esc(item.year)+')':'')+'">'+
+ '<span class="movie-art"'+(item.poster?' data-poster-key="'+esc(catalogKey(item))+'"':'')+'><img class="poster-fallback" src="/icons/cinema-film.svg" alt=""></span>'+
+ '<span class="match-copy"><strong>'+esc(item.title)+'</strong><small>'+(item.type==='tv'?'Series':'Movie')+'</small>'+
+ '<span class="match-meta">'+movieRatingHTML(item)+esc([item.year,genre].filter(Boolean).join('   '))+'</span></span>'+cinemaIcon('chevron-right')+'</button>';
+}
+async function searchMovies(live=false){
+ const query=$('#movie-search').value.trim();catalogUI.draft=query;
+ if(!live&&query===catalogUI.query&&(catalogUI.busy||catalogUI.results.length)){rememberQuery(query);document.activeElement?.blur();return;}
+ cancelTyping();
+ if(query.length<2){catalogUI.error='Enter at least two characters.';catalogChanged();$('#movie-search').focus();return;}
+ const sequence=++catalogUI.searchSequence,source=searchSource,type=searchType;if(!live)document.activeElement?.blur();catalogUI.query=query;catalogUI.busy=true;catalogUI.error='';catalogUI.results=[];catalogUI.searched=true;catalogChanged();
+ const controller=new AbortController();
+ if(live)liveController=controller;
+ try{const data=await request('catalog/search',{query,source,type},controller);if(sequence!==catalogUI.searchSequence)return;
+ if(!live&&data.results.length)rememberQuery(query);catalogUI.results=data.results.map(i=>({...i,source:i.source||source,type:i.type||'movie'}));}catch(e){if(sequence===catalogUI.searchSequence)catalogUI.error=e.message;}finally{if(sequence===catalogUI.searchSequence){catalogUI.busy=false;catalogChanged();}}
 }
 let previewTimer,preparedMediaKey='',sentPreview=false;
 function schedulePreview(media){
@@ -172,16 +303,24 @@ function schedulePreview(media){
 }
 sheet.addEventListener('close',()=>schedulePreview(null));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)schedulePreview(null);});
-async function previewMovie(key){
- const item=catalogUI.results.find(i=>catalogKey(i)===key);if(!item)return;cancelCatalogResolve();catalogUI.scroll=$('#sheet-body').scrollTop;catalogUI.selected={...item};catalogUI.mode='detail';catalogUI.detailBusy=item.type==='tv';catalogUI.detailError='';catalogUI.episodes=[];catalogUI.episode=null;catalogUI.season=null;catalogUI.episodeError='';catalogUI.episodesBusy=false;catalogUI.episodeSequence++;movieProvider=nativePlayback?item.source:'auto';const sequence=++catalogUI.detailSequence;catalogChanged();$('#sheet-title').focus({preventScroll:true});
- if(item.type!=='tv')return;
- try{const detail=await request('catalog/details',catalogIdentity(item));if(sequence!==catalogUI.detailSequence)return;Object.assign(catalogUI.selected,detail,{synopsis:detail.synopsis||catalogUI.selected.synopsis||''});if(item.type==='tv'){const seasons=catalogUI.selected.seasons||[];const first=seasons.find(s=>s.number===1)||seasons.find(s=>s.number>0)||seasons[0];if(first)void loadEpisodes(first.number);}}
- catch(e){if(sequence===catalogUI.detailSequence)catalogUI.detailError=e.message;}
- finally{if(sequence===catalogUI.detailSequence){catalogUI.detailBusy=false;window.renderCast();}}
+async function previewMovie(key,preferred=null){
+ const item=catalogUI.results.find(i=>catalogKey(i)===key);if(!item)return;cancelCatalogResolve();catalogUI.scroll=$('#sheet-body').scrollTop;catalogUI.selected={...item};catalogUI.mode='detail';catalogUI.summaryBusy=item.source==='tmdb'||item.type==='tv';catalogUI.detailBusy=item.type==='tv';catalogUI.detailError='';catalogUI.episodes=[];catalogUI.episode=null;catalogUI.season=null;catalogUI.episodeError='';catalogUI.episodesBusy=false;catalogUI.episodeSequence++;
+ const recent=preferred||(personalCinema()&&item.type==='tv'&&libraryUI.entries.find(e=>e.media.type==='tv'&&e.media.id===item.id)?.media);
+ if(recent&&item.type==='tv'){catalogUI.season=recent.season;catalogUI.episode=recent.episode;}
+ movieProvider=nativePlayback?item.source:'auto';const sequence=++catalogUI.detailSequence;catalogChanged();$('#sheet-title').focus({preventScroll:true});
+ if(item.type!=='tv'&&item.source!=='tmdb')return;
+ try{const detail=item.source==='tmdb'?await cinemaDetails(item):await request('catalog/details',catalogIdentity(item));if(sequence!==catalogUI.detailSequence)return;
+ if(item.type==='movie'){
+  Object.assign(catalogUI.selected,{trailer:detail.trailer,synopsis:detail.synopsis||item.synopsis||'',runtime:detail.runtime,genres:detail.genres?.length?detail.genres:item.genres});
+  return;
+ }
+ Object.assign(catalogUI.selected,detail,{synopsis:detail.synopsis||catalogUI.selected.synopsis||''});if(item.type==='tv'){const seasons=catalogUI.selected.seasons||[];const first=seasons.find(s=>s.number===recent?.season)||seasons.find(s=>s.number===1)||seasons.find(s=>s.number>0)||seasons[0];if(recent&&!seasons.some(s=>s.number===recent.season)){catalogUI.episodeError='Season unavailable. You can still resume the saved episode.';}else if(first)void loadEpisodes(first.number,recent?.season===first.number?recent.episode:null);}}
+ catch(e){if(item.type==='tv'&&sequence===catalogUI.detailSequence){if(recent)catalogUI.episodeError=e.message;else catalogUI.detailError=e.message;}}
+ finally{if(sequence===catalogUI.detailSequence){catalogUI.summaryBusy=false;catalogUI.detailBusy=false;window.renderCast();}}
 }
-async function loadEpisodes(season){
- const item=catalogUI.selected;if(!item||item.type!=='tv')return;const sequence=++catalogUI.episodeSequence;catalogUI.season=season;catalogUI.episode=null;catalogUI.episodes=[];catalogUI.episodeError='';catalogUI.episodesBusy=true;window.renderCast();
- try{const data=await request('catalog/episodes',{...catalogIdentity(item),season});if(sequence!==catalogUI.episodeSequence)return;catalogUI.episodes=data.episodes;catalogUI.episode=data.episodes[0]?.number??null;if(!data.episodes.length)catalogUI.episodeError='This season has no episodes available. Choose another season or source.';}
+async function loadEpisodes(season,preferred=null){
+ const item=catalogUI.selected;if(!item||item.type!=='tv')return;const sequence=++catalogUI.episodeSequence;catalogUI.season=season;catalogUI.episode=preferred;catalogUI.episodes=[];catalogUI.episodeError='';catalogUI.episodesBusy=true;window.renderCast();
+ try{const data=await request('catalog/episodes',{...catalogIdentity(item),season});if(sequence!==catalogUI.episodeSequence)return;catalogUI.episodes=data.episodes;catalogUI.episode=preferred??data.episodes[0]?.number??null;if(!data.episodes.length)catalogUI.episodeError='This season has no episodes available. Choose another season or source.';}
  catch(e){if(sequence===catalogUI.episodeSequence)catalogUI.episodeError=e.message;}
  finally{if(sequence===catalogUI.episodeSequence){catalogUI.episodesBusy=false;window.renderCast();}}
 }
@@ -209,7 +348,11 @@ async function playCatalogSelection(restart=false,inspect=false){
  if(catalogUI.resolveBusy||catalogUI.startBusy)return;
  const item=catalogUI.selected;if(!item)return;
  const tv=item.type==='tv',season=catalogUI.season,episode=catalogUI.episodes.find(e=>e.number===catalogUI.episode);let url,title=item.title;
- if(tv&&!episode)return;
+ if(tv&&!episode){
+  const saved=personalCinema()&&historyEntry(item,season,catalogUI.episode);
+  if(saved&&!inspect)return window.playVideoSelection({libraryKey:saved.key,restart,title:item.title,origin:'catalog',presentation:saved.media},$('#movie-play'));
+  return;
+ }
  const quality=qualityValue($('#movie-preview-quality')?.value||startupQuality());
  if(movieProvider==='aether'){
   const sequence=++catalogUI.resolveSequence;
@@ -243,13 +386,15 @@ async function playCatalogSelection(restart=false,inspect=false){
 }
 function loadCatalogPosters(only=null){
  for(const node of only?.dataset?.posterKey?[only]:document.querySelectorAll('#sheet-body [data-poster-key]')){
+  if(node.dataset.lazyKey&&node.querySelector("img[data-poster-rank]"))continue;
   const ref=node.dataset.posterKey,[source,type,id]=ref.split('-'),size=node.dataset.size||'small',key=ref+':'+size;
   const current=()=>node.isConnected&&node.dataset.posterKey===ref;
+  const missing=()=>{if(current()&&node.querySelector('img.poster-fallback'))node.classList.add('poster-missing');};
   const apply=async(image,rank=size==='large'?2:1)=>{
-   if(!current()||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image||''))return;
+   if(!current()||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image||''))return missing();
    const img=node.querySelector('img');if(img.src===image)return;
-   const preload=new Image();preload.src=image;await preload.decode().catch(()=>{});if(!current()||!preload.naturalWidth||node.querySelector("img")!==img||(Number(img.dataset.posterRank)||0)>rank)return;img.dataset.posterRank=String(rank);
-   const first=img.classList.contains('poster-fallback');img.src=image;if(node.closest('.home-feature,.movie-preview,.cast-player-identity'))node.parentElement.style.setProperty('--cover','url('+image+')');img.classList.remove('poster-fallback');if(first)window.remoteMotion?.poster(img);
+   const preload=new Image();preload.src=image;await preload.decode().catch(()=>{});if(!preload.naturalWidth)return missing();if(!current()||node.querySelector("img")!==img||(Number(img.dataset.posterRank)||0)>rank)return;node.classList.remove('poster-missing');img.dataset.posterRank=String(rank);
+   const first=img.classList.contains('poster-fallback');img.src=image;if(node.closest('.home-feature,.movie-preview,.cast-player-identity'))node.parentElement.style.setProperty('--cover','url('+image+')');img.classList.remove('poster-fallback');if(first&&!node.closest('#sheet.personal'))window.remoteMotion?.poster(img);
   };
   if(catalogImages.has(key)){apply(catalogImages.get(key));continue;}const alternate=ref+(size==='large'?':small':':large');
   if(catalogImages.has(alternate)){
@@ -260,7 +405,7 @@ function loadCatalogPosters(only=null){
   if(!job){const slot=catalogImageNext++%3,queue=size==='large'?Promise.resolve():catalogImageQueues[slot];job=queue.then(()=>request('catalog/poster',{id,source,type,size})).then(data=>{catalogImages.set(key,data.image);while(catalogImages.size>48)catalogImages.delete(catalogImages.keys().next().value);return data.image;}).finally(()=>catalogImageJobs.delete(key));catalogImageJobs.set(key,job);if(size!=='large')catalogImageQueues[slot]=job.catch(()=>{});}void job.then(apply).catch(()=>{
    if(!current()||node.dataset.retryPending)return;
    const retries=Number(node.dataset.retries||0);
-   if(retries>=2)return;
+   if(retries>=2)return missing();
    node.dataset.retries=String(retries+1);
    node.dataset.retryPending='1';
    setTimeout(()=>{
@@ -296,10 +441,15 @@ function savedPlaybackOptions(item,message=''){
  if(tv&&(!Number.isInteger(item.season)||!Number.isInteger(item.episode)))return false;
  cancelCatalogResolve();
  catalogUI.detailSequence++;catalogUI.episodeSequence++;
- Object.assign(catalogUI,{selected:{...item,...(tv?{seasons:[{number:item.season}]}:{})},
+ // A saved checkpoint can be played immediately. Only a fetched season
+ // may seed the episode guide or Next episode.
+ const cached=tv&&savedGuide&&catalogKey(savedGuide.item)===catalogKey(item)&&savedGuide.cache.get(item.season);
+ const complete=cached&&cached.some(row=>row.number===item.episode);
+ const series=complete?{seasons:savedGuide.item.seasons}:{partialSeries:true,seasons:[{number:item.season}]};
+ Object.assign(catalogUI,{selected:{...item,...(tv?series:{})},
   detailBusy:false,episodesBusy:false,episodeError:'',error:'',detailError:message,
   season:tv?item.season:null,episode:tv?item.episode:null,
-  episodes:tv?[{number:item.episode,title:item.episodeTitle||''}]:[],mode:'detail',scroll:$('#sheet-body').scrollTop});
+  episodes:complete?cached:tv?[{number:item.episode,title:item.episodeTitle||''}]:[],mode:'detail',scroll:$('#sheet-body').scrollTop});
  movieProvider='auto';
  catalogUI.revision++;
  return true;
@@ -320,7 +470,31 @@ window.browseMovies=()=>{cancelCatalogResolve();catalogUI.mode='search';catalogU
 
 // A guide is scoped to the episode it was opened from. Merely browsing never
 // issues a transport command, including when the player reaches the credits.
-let guide=null;
+let guide=null,savedGuide=null;
+function syncSavedGuide(entry){
+ const m=entry.media;
+ if(savedGuide?.item.id===m.id){
+  savedGuide.anchor=m.season;savedGuide.number=m.episode;
+  renderEpisodes(savedGuide);
+  return;
+ }
+ const g=savedGuide={inline:true,origin:'preview',item:{...m,quality:entry.quality},
+  anchor:m.season,number:m.episode,cache:new Map(),sequence:0};
+ void fetchGuide(g,m.season,true);
+}
+function savedEpisodes(g){
+ return libraryUI.entries.filter(({media})=>media.type==='tv'&&media.id===g.item.id);
+}
+function chooseSavedEpisode(g,number){
+ const entry=savedEpisodes(g).find(({media})=>media.season===g.season&&media.episode===number);
+ if(!entry)return false;
+ if(libraryUI.manageBusy||catalogUI.startBusy)return true;
+ libraryUI.key=entry.key;libraryUI.version++;
+ window.renderCast();
+ $('#sheet-body').scrollTop=0;
+ $('#library-resume')?.focus({preventScroll:true});
+ return true;
+}
 function castSeries(cast){
  const media=cast?.subtitleMedia;
  if(media?.type!=='tv'||!Number.isInteger(media.episode)||!Number.isInteger(media.season))return null;
@@ -330,6 +504,7 @@ function castSeries(cast){
    quality:cast.quality>1080?720:cast.adaptive||cast.fellBack?cast.requestedQuality:[480,720,1080].includes(cast.quality)?cast.quality:cast.requestedQuality};
 }
 function guideActive(g){
+ if(g.inline)return savedGuide===g&&(!g.host||g.host.isConnected);
  return guide===g&&sheet.open&&!sheet.dataset.closing&&sheetKind==='cast'&&castScreen==='episodes';
 }
 function guideBack(){
@@ -343,8 +518,9 @@ function guideBack(){
 }
 function openEpisodes(media,origin='player',advance=false){
  if(!media||catalogUI.startBusy)return;
- const key=catalogKey(media),same=catalogUI.selected&&catalogKey(catalogUI.selected)===key;
+ const key=catalogKey(media),same=catalogUI.selected&&!catalogUI.selected.partialSeries&&catalogKey(catalogUI.selected)===key;
  const item={...(same?catalogUI.selected:{}),...media};
+ if(item.partialSeries){delete item.seasons;delete item.partialSeries;}
  const g=guide={item,origin,anchor:media.season,number:media.episode,season:media.season,
    session:snapshot.cast?.id,cache:new Map(),sequence:0,loading:true,rows:[],error:'',advance};
  if(same&&catalogUI.episodes.length&&!catalogUI.episodesBusy)g.cache.set(catalogUI.season,catalogUI.episodes);
@@ -360,7 +536,7 @@ async function fetchGuide(g,season,initial=false){
  const seq=++g.sequence;
  const valid=()=>guideActive(g)&&seq===g.sequence;
  g.loading=true;g.rows=[];g.season=season;g.error='';g.next=null;g.last=false;
- renderEpisodes();
+ renderEpisodes(g);
  try{
   if(!g.item.seasons?.length){
    const data=await request('catalog/details',catalogIdentity(g.item));
@@ -389,7 +565,7 @@ async function fetchGuide(g,season,initial=false){
  }catch(e){if(valid()){g.error=e.message;g.advance=false;}}
  finally{
   if(valid()){
-   g.loading=false;renderEpisodes();
+   g.loading=false;renderEpisodes(g);
    if(g.advance&&g.next&&g.session===snapshot.cast?.id&&activeCast()){
     g.advance=false;
     void selectGuideEpisode(g,g.next);
@@ -405,43 +581,131 @@ async function selectGuideEpisode(g,episode){
   g.origin='player';guideBack();return;
  }
  const item=g.item;
+ if(g.inline)catalogUI.scroll=$('#sheet-body').scrollTop;
  cancelCatalogResolve();catalogUI.detailSequence++;catalogUI.episodeSequence++;
  Object.assign(catalogUI,{selected:item,season:g.season,episode:episode.number,episodes:g.rows,
    episodesBusy:false,episodeError:'',detailError:'',detailBusy:false,mode:'detail',pending:null});
- movieProvider=g.origin==='preview'||item.manual?item.provider:nativePlayback?item.source:'auto';
+ movieProvider=!g.inline&&(g.origin==='preview'||item.manual)?item.provider:nativePlayback?item.source:'auto';
  if([480,720,1080].includes(item.quality))movieQuality=String(item.quality);
  guide=null;castScreen='catalog';catalogChanged();
  if(g.origin==='preview'){$('#movie-episode-picker')?.focus({preventScroll:true});return;}
  await playCatalogSelection(false);
 }
-function renderEpisodes(){
- const g=guide;if(!g||!guideActive(g))return;
- const cast=snapshot.cast,active=activeCast(),body=$('#sheet-body');
+let stillObserver;
+function loadEpisodeStills(body){
+ stillObserver?.disconnect();
+ const root=$('#sheet-body');
+ function reveal(node){
+  const key='still:'+node.dataset.still;
+  const apply=image=>{
+   if(!node.isConnected)return;
+   if(!/^data:image\/(jpeg|png|webp);base64,/.test(image)){node.classList.add('still-missing');return;}
+   const img=node.querySelector('img');img.onload=()=>node.classList.add('loaded');img.onerror=()=>node.classList.add('still-missing');img.src=image;
+  };
+  if(catalogImages.has(key)){apply(catalogImages.get(key));return;}
+  const slot=catalogImageNext++%3;
+  catalogImageQueues[slot]=catalogImageQueues[slot].then(async()=>{
+   if(!node.isConnected)return;
+   if(catalogImages.has(key)){apply(catalogImages.get(key));return;}
+   const data=await request('catalog/poster',{still:node.dataset.still});
+   catalogImages.set(key,data.image);
+   while(catalogImages.size>48)catalogImages.delete(catalogImages.keys().next().value);
+   apply(data.image);
+  }).catch(()=>{ node.classList.add('still-missing'); });
+ }
+ if('IntersectionObserver' in window)stillObserver=new IntersectionObserver(entries=>{
+  for(const entry of entries)if(entry.isIntersecting){stillObserver.unobserve(entry.target);reveal(entry.target);}
+ },{root,rootMargin:'240px'});
+ for(const node of body.querySelectorAll('[data-still]')){
+  if(stillObserver)stillObserver.observe(node);else reveal(node);
+ }
+}
+sheet.addEventListener('close',()=>stillObserver?.disconnect());
+function episodeCard(g,e,entry,current,watched){
+ const number=e.number,selected=current||g.season===g.anchor&&g.number===number;
+ const percent=entry&&!watched&&entry.duration>0?entry.position/entry.duration:0;
+ const status=current?'Now playing':watched?'Watched':percent?Math.ceil((entry.duration-entry.position)/60)+' min left':minutesLabel(e.runtime);
+ return '<button id="episode-row-'+number+'" data-episode="'+number+'" class="episode-row scene-row"'+(selected?' aria-current="true"':'')+'>'+
+  '<span class="episode-still"'+(e.still?' data-still="'+esc(e.still)+'"':'')+'>'+String(number).padStart(2,'0')+
+  (e.still?'<img alt="">':'')+(percent?'<progress aria-label="Watch progress" value="'+percent+'" max="1"></progress>':'')+'</span>'+
+  '<strong>'+esc(e.title||'Episode '+number)+'<small>E'+number+' &nbsp; '+esc(status)+'</small></strong>'+
+  cinemaIcon(current?'tv':watched?'check':g.origin==='preview'?'chevron-right':'play')+'</button>';
+}
+function episodeFeature(g,episode,saved){
+ const line=episode?'S'+g.season+' E'+episode.number+' &nbsp; '+esc(episode.title||''):'';
+ const resume=saved&&!saved.completed&&saved.position>=10;
+ const playing=activeCast()&&snapshot.cast.historyKey==='tv:'+g.item.id+':'+g.season+':'+episode?.number;
+ const label=playing?'Now playing':resume?'Resume &nbsp; '+Math.ceil((saved.duration-saved.position)/60)+' min left':(saved?.completed?'Replay':'Play')+' episode '+episode?.number;
+ return '<section class="episode-feature">'+cover(g.item,true)+'<h3>'+esc(g.item.title)+'</h3><p>'+line+'</p>'+
+ (episode?'<button id="episode-feature-play" class="primary wide">'+cinemaIcon('play')+label+'</button>':'')+'</section>';
+}
+function renderEpisodes(g=guide){
+ if(!g || !guideActive(g))return;
+ const cast=snapshot.cast,active=activeCast(),body=$(g.inline?'#saved-guide':'#sheet-body');
+ if(!body)return;
  const finished=g.origin==='player'&&cast?.id===g.session&&cast?.state==='ended';
- const seasons=g.item.seasons||[],selected=seasons.find(s=>s.number===g.season);
- const signature=JSON.stringify([g.sequence,g.loading,g.error,active,finished,cast?.id,libraryUI.revision,helperOnline]);
+ const seasons=[...(g.item.seasons||[])],rows=[...g.rows];
+ if(g.inline){
+  for(const {media:m} of savedEpisodes(g)){
+   if(!seasons.some(s=>s.number===m.season))seasons.push({number:m.season});
+   if(m.season===g.season&&!rows.some(e=>e.number===m.episode))rows.push({number:m.episode,title:m.episodeTitle});
+  }
+  rows.sort((a,b)=>a.number-b.number);
+ }
+ const selected=seasons.find(s=>s.number===g.season);
+ const signature=JSON.stringify([g.anchor,g.season,g.number,g.sequence,g.loading,g.error,active,finished,cast?.id,libraryUI.revision,helperOnline]);
  if(g.signature===signature&&$('#episode-guide'))return;
  g.signature=signature;
  const old=$('#episode-guide'),scroll=body.scrollTop,rail=$('#episode-seasons')?.scrollLeft||0,focus=document.activeElement?.id;
+ if(!g.inline){
  $('#sheet-title').textContent=finished?'Episode finished':'Episodes';
  $('#sheet-notice').hidden=true;
+ }
  const next=g.origin==='preview'?null:g.next,tag=finished?'Finished':active&&g.origin==='player'&&cast?.id===g.session?'Now playing':'Selected';
  const status=tag+' S'+g.anchor+' E'+g.number;
- const rowHTML=g.rows.map(e=>{
+ const personal=personalCinema();
+ const saved=libraryUI.entries.find(x=>x.media.type==='tv'&&x.media.id===g.item.id&&x.media.season===g.season&&rows.some(e=>e.number===x.media.episode));
+ const spotlight=rows.find(e=>e.number===(g.season===g.anchor?g.number:saved?.media.episode))||rows[0];
+ const rowHTML=rows.map(e=>{
   const key='tv:'+g.item.id+':'+g.season+':'+e.number;
   const entry=libraryUI.entries.find(x=>x.key===key),current=active&&cast.historyKey===key;
   const watched=entry?.completed||(finished&&g.season===g.anchor&&e.number===g.number);
-  const label=current?'Now playing':watched?'Watched':entry?.position?'Resume at '+castTime(entry.position):'';
-  return '<button id="episode-row-'+e.number+'" data-episode="'+e.number+'" class="episode-row"'+(current?' aria-current="true"':'')+'><span>'+String(e.number).padStart(2,'0')+'</span><strong>'+esc(e.title||'Episode '+e.number)+(label?'<small>'+label+'</small>':'')+'</strong><img alt="" src="/icons/cinema-'+(current?'tv':watched?'check':g.origin==='preview'?'chevron-right':'play')+'.svg"></button>';
+  if(personal)return episodeCard(g,e,entry,current,watched);
+  const label=[minutesLabel(e.runtime),current?'Now playing':watched?'Watched':entry?.position?'Resume at '+castTime(entry.position):''].filter(Boolean).join(' · ');
+  return '<button id="episode-row-'+e.number+'" data-episode="'+e.number+'" class="episode-row"'+(current||(g.inline&&g.anchor===g.season&&g.number===e.number)?' aria-current="true"':'')+'><span>'+String(e.number).padStart(2,'0')+'</span><strong>'+esc(e.title||'Episode '+e.number)+(label?'<small>'+label+'</small>':'')+'</strong><img alt="" src="/icons/cinema-'+(current?'tv':watched?'check':g.origin==='preview'?'chevron-right':'play')+'.svg"></button>';
  }).join('');
- body.innerHTML='<div id="episode-guide">'+
- '<section class="episode-intro"><div class="movie-art" '+(g.item.poster?'data-poster-key="'+esc(catalogKey(g.item))+'"':'')+'><img class="poster-fallback" src="/icons/cinema-series.svg" alt=""></div><div><h3>'+esc(g.item.title)+'</h3><p>'+status+'</p></div></section>'+
+ const refresh=old?.dataset.guideSeason===String(g.season)&&old.querySelector('.scene-row');
+ body.innerHTML='<div id="episode-guide" data-guide-season="'+g.season+'" class="'+(refresh?'refreshing':'')+'">'+
+ (g.inline?'<h3>Episodes</h3>':personal?episodeFeature(g,spotlight,spotlight?.number===saved?.media.episode?saved:null):'<section class="episode-intro"><div class="movie-art" '+(g.item.poster?'data-poster-key="'+esc(catalogKey(g.item))+'"':'')+'><img class="poster-fallback" src="/icons/cinema-series.svg" alt=""></div><div><h3>'+esc(g.item.title)+'</h3><p>'+status+'</p></div></section>')+
  (next?'<button id="guide-next"><img alt="" src="/icons/cinema-play.svg"><span><strong>'+esc(next.title||'Episode '+next.number)+'</strong>Next episode (S'+g.season+' E'+next.number+')</span></button>':'')+
- '<div id="episode-seasons" role="group" aria-label="Seasons"><span>Season</span>'+[...seasons].sort((a,b)=>(a.number||Infinity)-(b.number||Infinity)).map(s=>'<button id="guide-season-'+s.number+'" data-season="'+s.number+'" aria-label="'+seasonLabel(s.number)+'" aria-pressed="'+(s.number===g.season)+'">'+(s.number||'Specials')+'</button>').join('')+'</div>'+
- '<p id="episode-info" role="status">'+esc(g.loading?'Loading '+seasonLabel(g.season).toLowerCase()+'…':g.error||[(selected?.name&&selected.name!==seasonLabel(g.season)?selected.name:''),g.rows.length+(g.rows.length===1?' episode':' episodes'),g.last?'Last listed episode':''].filter(Boolean).join(', '))+'</p>'+
+ '<div id="episode-seasons" role="group" aria-label="Seasons"><span>Season</span>'+[...seasons].sort((a,b)=>(a.number||Infinity)-(b.number||Infinity)).map(s=>'<button id="guide-season-'+s.number+'" data-season="'+s.number+'" aria-label="'+seasonLabel(s.number)+'" aria-pressed="'+(s.number===g.season)+'">'+(personal?seasonLabel(s.number):s.number||'Specials')+'</button>').join('')+'</div>'+
+ (personal&&g.loading?cinemaSkeleton('episodes','Loading episodes'):'<p id="episode-info" role="status">'+esc(g.loading?'Loading '+seasonLabel(g.season).toLowerCase()+'…':g.error||[(selected?.name&&selected.name!==seasonLabel(g.season)?selected.name:''),rows.length+(rows.length===1?' episode':' episodes'),g.last?'Last listed episode':''].filter(Boolean).join(', '))+'</p>')+
  (g.error?'<button id="guide-retry" class="secondary-action wide">Try again</button>':'')+rowHTML+'</div>';
- for(const b of body.querySelectorAll('[data-season]'))b.onclick=()=>{g.advance=false;void fetchGuide(g,Number(b.dataset.season));};
- for(const b of body.querySelectorAll('[data-episode]'))b.onclick=()=>selectGuideEpisode(g,g.rows.find(e=>e.number===Number(b.dataset.episode)));
+ for(const b of body.querySelectorAll('button[data-season]'))b.onclick=()=>{
+  const season=Number(b.dataset.season);
+  if(g.host){
+   if(g.loading||catalogUI.startBusy||catalogUI.resolveBusy||season===g.season)return;
+   const saved=savedEpisodes(g).find(e=>e.media.season===season);
+   catalogUI.detailError='';void loadEpisodes(season,saved?.media.episode);return;
+  }
+  g.advance=false;void fetchGuide(g,season);
+ };
+ for(const b of body.querySelectorAll('[data-episode]'))b.onclick=()=>{
+  const number=Number(b.dataset.episode);
+  if(g.host){if(!g.loading&&!catalogUI.startBusy&&!catalogUI.resolveBusy)selectTitleEpisode(g,number);return;}
+  if(g.inline&&chooseSavedEpisode(g,number))return;
+  void selectGuideEpisode(g,g.rows.find(e=>e.number===number));
+ };
+ if(personal){
+  loadEpisodeStills(body);
+  const primary=$('#episode-feature-play');
+  if(primary)primary.onclick=async()=>{
+   if(g.origin!=='preview')return selectGuideEpisode(g,spotlight);
+   if(!tvEnabled()){notify('Connect to the TV before playing.');return;}
+   await selectGuideEpisode(g,spotlight);
+   if(catalogUI.mode==='detail'&&catalogUI.episode===spotlight.number)$('#movie-play')?.click();
+  };
+ }
  if($('#guide-next'))$('#guide-next').onclick=()=>selectGuideEpisode(g,next);
  if($('#guide-retry'))$('#guide-retry').onclick=()=>fetchGuide(g,g.season,true);
  loadCatalogPosters();
@@ -450,9 +714,41 @@ function renderEpisodes(){
  strip.scrollLeft=rail;
  if(tab){const d=tab.getBoundingClientRect(),r=strip.getBoundingClientRect();if(d.right>r.right||d.left<r.left)strip.scrollLeft+=d.left-r.left-(r.width-d.width)/2;}
  if(old&&focus)document.getElementById(focus)?.focus({preventScroll:true});
- if(!g.loading&&!g.error&&g.season===g.anchor&&!g.next&&g.last&&scroll===0){
+ if(!personal&&!g.loading&&!g.error&&g.season===g.anchor&&!g.next&&g.last&&scroll===0){
   const row=document.getElementById('episode-row-'+g.number);
   if(row&&row.getBoundingClientRect().bottom>body.getBoundingClientRect().bottom)row.scrollIntoView({block:'nearest'});
  }
 }
 sheet.addEventListener('close',()=>{guide=null;});
+
+function syncTitleGuide(item){
+ let section=$('#saved-guide');
+ if(!section){
+  section=document.createElement('section');section.id='saved-guide';section.setAttribute('aria-label','Episodes');
+  $('.play-options').after(section);
+  $('#preview-episodes').hidden=true;
+  $('.episode-options').hidden=true;
+ }
+ if(catalogUI.season==null){
+  if(catalogUI.detailBusy){
+   if(!section.firstElementChild)section.innerHTML=cinemaSkeleton('episodes','Loading seasons');
+  }else section.replaceChildren();
+  return;
+ }
+ if(savedGuide?.host!==section){
+  savedGuide={host:section,inline:true,origin:'preview',item,sequence:0,cache:new Map()};
+ }
+ const g=savedGuide;
+ Object.assign(g,{anchor:catalogUI.season,number:catalogUI.episode,season:catalogUI.season,
+  rows:catalogUI.episodes,loading:catalogUI.episodesBusy||catalogUI.detailBusy,error:''});
+ if(!g.loading&&g.rows.length)g.cache.set(g.season,g.rows);
+ renderEpisodes(g);
+}
+function selectTitleEpisode(g,number){
+ const episode=g.rows.find(e=>e.number===number);
+ if(!episode&&!savedEpisodes(g).some(e=>e.media.season===g.season&&e.media.episode===number))return;
+ catalogUI.episode=number;catalogUI.detailError='';
+ window.renderCast();
+ $('#sheet-body').scrollTop=0;
+ $('#movie-play')?.focus({preventScroll:true});
+}

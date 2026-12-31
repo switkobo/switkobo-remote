@@ -38,7 +38,7 @@ test('closing a delayed Aether lookup cancels autoplay and duplicate taps create
  await expect.poll(()=>lookups).toBe(1);
  await expect(page.locator('#movie-play')).toHaveText('Finding on Aether…');
  await expect(page.locator('#movie-provider-picker')).toBeDisabled();
- await page.locator('#cinema-remote').click();
+ await page.locator('#close-sheet').click();
  await expect(page.locator('#sheet')).not.toBeVisible();
  release();
  await page.evaluate(()=>window.pendingLookup);

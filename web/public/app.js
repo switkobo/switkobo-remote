@@ -67,6 +67,7 @@ function prepareScreen(element,key){
   if(iosMotion&&element.id==='sheet-body'){settleScreenMotion(element);return;}
   if(!sheet.open||element.id!=='sheet-body'||!previous||previous===key||element.dataset.tabSwitching||motionPreference.matches||document.hidden)return;
   const surface=sheetContentSurface(),style=getComputedStyle(surface),copy=surface.cloneNode(true);
+  copy.querySelector('.trailer-player')?.remove();
   const bounds=element.getBoundingClientRect(),painted=surface.getBoundingClientRect();
   // IDs must disappear from the inert copy, but ID-based styles should not
   // flash into their browser defaults while the old screen fades away.
@@ -144,7 +145,12 @@ function dismissSheet(){
   settleContentTransition();
   qrScanController?.abort();
   document.activeElement?.blur();
-  if(sheetKind==='cast'){sheet.close();return;}
+  if(sheetKind==='cast'){
+    const fold=window.foldCinema?.();
+    if(!fold){sheet.close();return;}
+    const finish=()=>{if(sheet.open&&sheet.dataset.closing)sheet.close();fold.cancel();};
+    fold.finished.then(finish,finish);return;
+  }
   const animation=animateUI(sheetPanel,[{transform:'none',opacity:1},{transform:'translateY(24px)',opacity:0}],motionTokens.exit,{easing:motionTokens.leave,id:'sheet-exit'});
   if(!animation){sheet.close();return;}
   animation.finished.then(()=>{if(sheet.open&&sheet.dataset.closing)sheet.close();}).catch(()=>{if(sheet.open&&sheet.dataset.closing)sheet.close();});
@@ -166,6 +172,8 @@ function syncBrowserTheme({openingCinema=false,refresh=false}={}){
   const root=document.documentElement;
   const cinema=openingCinema||(sheet.open&&sheet.dataset.kind==='cast');
   if(root.hasAttribute('data-cinema-open')!==cinema)root.toggleAttribute('data-cinema-open',cinema);
+  const services=cinema&&sheet.classList.contains('personal')&&sheet.dataset.cinema==='discover';
+  root.toggleAttribute('data-services-open',services);
   const color=getComputedStyle(root).getPropertyValue('--view-bg').trim();
   const meta=$('meta[name="theme-color"]');
   if(!color||(!refresh&&meta.content===color))return;
@@ -282,13 +290,15 @@ function saveSnapshot(data){
 }
 const reconnectText='Reconnecting…';
 const retryHelp='Retrying automatically. After a restart, the server may take a few minutes.';
-async function request(path,data,controller=new AbortController()){
+let cinemaViewer=storage.get('cinema-viewer')||'main';
+async function request(path,data,controller=new AbortController(),viewer=cinemaViewer){
   const statusRequest=path==='state'||path==='retry';
   const timer=setTimeout(()=>controller.abort(),statusRequest?3000:path.startsWith('catalog/')||path.startsWith('subtitles/')?55000:path.startsWith('youtube/')?35000:path==='launch'?20000:10000);
   try{
-    const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+access,...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store'});
+    const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+access,...(viewer==='main'?{}:{'X-Cinema-Profile':viewer}),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store'});
     let result;try{result=await response.json();}catch{throw new Error('The remote server returned an unreadable response.');}
-    if(statusRequest&&polling!==controller)return;
+    if(statusRequest&&(polling!==controller||viewer!==cinemaViewer))return;
+    if(statusRequest&&response.status===409&&viewer!=='main'&&result.error==='Choose a profile on this server.'){cinemaViewer='main';storage.remove('cinema-viewer');}
     if(!response.ok){
       if(response.status===401){helperOnline=false;access='';storage.remove('remote-access');if(sheet.open)sheet.close();render();}
       throw new Error(result.error||'The request could not be completed.');
@@ -315,13 +325,13 @@ async function poll(){
   const controller=polling=new AbortController();
   try{
     let state=await request('state',undefined,controller);
-    if(polling!==controller||!access||inFlight||document.hidden)return;
+    if(!state||polling!==controller||!access||inFlight||document.hidden)return;
     if(retryOnReturn&&state.paired&&state.autoReconnect!==false&&['reconnecting','connecting'].includes(state.state)){
       retryOnReturn=false;
       fastPollUntil=Date.now()+16000;
       state=await request('retry',{},controller);
     }
-    if(polling===controller&&access&&!inFlight)saveSnapshot(state);
+    if(state&&polling===controller&&access&&!inFlight)saveSnapshot(state);
   }catch{
     if(polling!==controller||!access||inFlight)return;
     if(helperOnline){helperOnline=false;render();}
@@ -400,8 +410,9 @@ function formValue(){const form=$('#sheet-body form');return form?JSON.stringify
 let discardContinuation=null;
 function requestClose(continuation=null){
   discardContinuation=typeof continuation==='function'?continuation:null;
+  if(sheetKind==='cast'&&typeof viewerBusy!=='undefined'&&viewerBusy){notify('Saving profile changes…');return;}
   if($('#sheet-body [data-busy="true"]')){notify('Wait for the current action to finish.');return;}
-  if((['tv','shortcuts'].includes(sheetKind)&&originalForm!==formValue())||window.subtitleDraftDirty?.(Boolean(discardContinuation))){$('#discard-prompt').hidden=false;$('#keep-editing').focus();return;}
+  if(window.profileDirty?.()||(['tv','shortcuts'].includes(sheetKind)&&originalForm!==formValue())||window.subtitleDraftDirty?.(Boolean(discardContinuation))){$('#discard-prompt').hidden=false;$('#keep-editing').focus();return;}
   if(discardContinuation){const next=discardContinuation;discardContinuation=null;next();}else dismissSheet();
 }
 sheet.addEventListener('cancel',event=>{event.preventDefault();requestClose();});
@@ -942,4 +953,4 @@ function syncSheetFocus(event){
 sheet.addEventListener('focusin',syncSheetFocus);
 syncSheetViewport();
 
-$('#about-remote').onclick=()=>openSheet('about','About TV Remote','<div class="metadata-credit"><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer" aria-label="The Movie Database, opens in a new tab"><img src="/brands/tmdb.svg" alt="TMDB"></a><p>Movie artwork and audience scores come from The Movie Database.</p><p class="help">This product uses the TMDB API but is not endorsed or certified by TMDB.</p><a class="keyboard-check-link" href="/keyboard-check.html">Check iPhone keyboard</a></div>');
+$('#about-remote').onclick=()=>openSheet('about','About TV Remote','<div class="metadata-credit"><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer" aria-label="The Movie Database, opens in a new tab"><img src="/brands/tmdb.svg" alt="TMDB"></a><p>Title details, artwork and ratings come from The Movie Database.</p><p>Streaming availability is provided by <a href="https://www.justwatch.com/" target="_blank" rel="noopener noreferrer">JustWatch</a>.</p><p class="help">This product uses the TMDB API but is not endorsed or certified by TMDB.</p><a class="keyboard-check-link" href="/keyboard-check.html">Check iPhone keyboard</a></div>');
