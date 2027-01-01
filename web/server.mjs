@@ -24,7 +24,7 @@ import {WatchLibrary} from './watch-library.mjs';
 import {SubtitleStore,SubtitleService} from './subtitles.mjs';
 import {UpdatePush} from './push.mjs';
 import {UsageLog} from './usage-log.mjs';
-import {PlaybackJournal} from './playback-journal.mjs';
+import {PlaybackJournal} from './playback-journal.mjs';import {ProviderHistory} from './provider-history.mjs';
 import {TVRemote} from './tv-router.mjs';
 import {YoutubeRemote,youtubeSettings} from './youtube.mjs';
 import { RemoteError, profile, shortcut } from './protocol.mjs';
@@ -433,7 +433,7 @@ export async function start() {
   }
   const uploads=new VideoUploads(directory),catalog=new MovieCatalog({directory}),library=new WatchLibrary(directory),subtitleStore=new SubtitleStore(directory,{envFile:path.join(here,'.env')}),subtitles=new SubtitleService(subtitleStore);
   let push=null;try{push=new UpdatePush(directory);}catch{console.warn('Update notifications are unavailable. Check notifications.json in the private helper data folder.');}
-  const cast=new CastManager({store,port,addresses,catalog,library,subtitleStore,usage:new UsageLog(directory),journal:new PlaybackJournal(directory),mediaKey:key=>helper.tv.key(key)});
+  const cast=new CastManager({store,port,addresses,catalog,library,subtitleStore,usage:new UsageLog(directory),journal:new PlaybackJournal(directory),history:new ProviderHistory(directory),mediaKey:key=>helper.tv.key(key)});
   catalog.playing=()=>cast.sessions?.active()??cast.active();
   const youtube=new YoutubeRemote(store),servers=[];let ready=false,networkTimer=null,closing=false;
   const mdns=process.platform==='android'||process.env.PREFIX?.includes('/com.termux/')?advertise():null;
