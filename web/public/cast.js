@@ -111,9 +111,34 @@ function arrangePlayerControls(opening){
   main.after($('#cast-episodes'),rows);
   const server=$('#cast-server-row'),browse=$('#cast-browse');
   browse.insertAdjacentHTML('beforeend',cinemaIcon('chevron-right'));
-  rows.append($('.cast-playing .delivery'),server,browse);
+  const sleep=$('#cast-sleep-row');
+  rows.append($('.cast-playing .delivery'),server,$('#cast-autonext-row'),sleep,browse);
+  sleep.append($('#cast-sleep-help'));
  }
  if(stop.parentElement!==tools)tools.append(stop);
+}
+const sleepMinutes=[15,30,45,60];
+function renderSeriesFlow(cast,opening){
+ // An older helper reports neither setting.
+ const supported=typeof cast.autoNext==='boolean',series=castSeries(cast),busy=!helperOnline||Boolean(castPendingAction);
+ const auto=$('#cast-autonext');
+ $('#cast-autonext-row').hidden=opening||!supported||!series;
+ if(castPendingAction?.action!=='autoNext')auto.value=cast.autoNext===false?'off':'on';
+ auto.disabled=busy;
+ const sleep=$('#cast-sleep'),timer=cast.sleep,left=timer?.mode==='time'?Math.max(1,Math.ceil(timer.seconds/60)):0;
+ $('#cast-sleep-row').hidden=opening||!supported;
+ const signature=left+':'+Boolean(series);
+ if(sleep.dataset.options!==signature){
+  sleep.dataset.options=signature;
+  sleep.innerHTML=(left?'<option value="keep">'+left+' min left</option>':'')+'<option value="off">Off</option>'+
+   sleepMinutes.map(m=>'<option value="'+m+'">'+(m===60?'1 hour':m+' minutes')+'</option>').join('')+
+   '<option value="end">End of '+(series?'episode':'video')+'</option>';
+ }
+ if(castPendingAction?.action!=='sleep')sleep.value=timer?.mode==='end'?'end':left?'keep':'off';
+ sleep.disabled=busy;
+ const help=$('#cast-sleep-help'),text=timer?'Stops the video and saves your place'+(cast.screen?'.':', then turns off the TV.'):'';
+ if(help.textContent!==text)help.textContent=text;
+ help.hidden=opening||!timer;
 }
 function renderPlayerIdentity(cast){
  const item=playingItem(cast);
@@ -320,6 +345,8 @@ window.renderCast=function(){
   $('#cast-entry-title').textContent=active?(cast.title||(castPresentation?.id===cast.id?castPresentation.title:'')||'Play on TV'):'Play on TV';
   $('#cast-entry-status').textContent=active?(!helperOnline?reconnectText:cast.delivery?.slow?'Slow stream':cast.state==='playing'?'Playing on '+(cast.screen?.name||'TV'):cast.state==='paused'?'Paused':cast.message||'Preparing movie…'):'Find a movie to watch';
   if(sheetKind!=='cast'||!sheet.open)return;
+  // The server started the next episode itself. Follow it from the finished guide.
+  if(castScreen==='episodes'&&guide?.origin==='player'&&active&&cast.follows&&cast.follows===guide.session){guide=null;castScreen='player';castSheetSignature='';lastPlaybackOrigin='catalog';}
   if(castScreen==='episodes'&&guide){renderEpisodes();return;}
   if(!active&&castScreen==='player'&&(cast.state==='ended'||(cast.state==='stopped'&&cast.id===castReadySession))&&castSeries(cast)&&!catalogUI.startBusy){openEpisodes(castSeries(cast));return;}
   if(!active&&castScreen==='player'){castScreen=lastPlaybackOrigin==='link'?'link':'catalog';if(lastPlaybackOrigin==='device'&&cast.state==='error'){castScreen='link';transferStatus(cast.message);}if(cast.state==='error'&&lastPlaybackOrigin==='catalog')window.catalogPlaybackFailed?.(cast.message);}
@@ -384,6 +411,8 @@ window.renderCast=function(){
           <div class="cast-transport" role="group" aria-label="Playback controls"><button id="cast-rewind" aria-label="Back 10 seconds"><img src="/icons/cinema-back-ten.svg" alt=""></button><button id="cast-toggle" class="primary" aria-label="Pause movie"><img src="/icons/cinema-pause.svg" alt=""></button><button id="cast-forward" aria-label="Forward 10 seconds"><img src="/icons/cinema-forward-ten.svg" alt=""></button></div>
           <div id="cast-episodes" class="episode-actions" hidden><button id="cast-guide"><img src="/icons/cinema-list.svg" alt="">Episodes</button><button id="cast-next">Next episode<img src="/icons/cinema-chevron-right.svg" alt=""></button></div>
           <div class="cast-subtitles" id="cast-server-row" hidden><label class="sr-only" for="cast-server">Playback server</label><select id="cast-server" data-inline-label="true" data-short-label="${personalCinema()?'Server':''}"></select></div>
+          <div class="cast-subtitles" id="cast-autonext-row" hidden><label class="sr-only" for="cast-autonext">Next episode</label><select id="cast-autonext" data-inline-label="true"><option value="on">Plays automatically</option><option value="off">Waits for you</option></select></div>
+          <div class="cast-subtitles" id="cast-sleep-row" hidden><label class="sr-only" for="cast-sleep">Sleep timer</label><select id="cast-sleep" data-inline-label="true" aria-describedby="cast-sleep-help"></select></div><p id="cast-sleep-help" class="help" hidden></p>
           <div class="cast-subtitles"><label class="sr-only" for="cast-quality">Video quality</label><select id="cast-quality" data-inline-label="true" aria-describedby="cast-quality-help"></select></div><p id="cast-quality-help" class="help"></p>
           <div class="cast-subtitles"><label class="sr-only" for="cast-subtitle">Subtitles</label><select id="cast-subtitle" data-inline-label="true"><option value="off">Off</option></select></div><p id="cast-subtitle-help" class="help" hidden></p><button id="cast-subtitle-tools" class="subtitle-text-action">Find subtitles &amp; adjust timing<img src="/icons/cinema-chevron-right.svg" alt=""></button>
           <div class="cast-volume" role="group" aria-labelledby="cast-volume-label"><span id="cast-volume-label">Volume</span><button id="cast-mute" aria-label="Mute or unmute TV"><img src="/icons/cinema-volume-x.svg" alt=""></button><button id="cast-volume-down" aria-label="Lower TV volume"><img src="/icons/cinema-minus.svg" alt=""></button><button id="cast-volume-up" aria-label="Raise TV volume"><img src="/icons/cinema-plus.svg" alt=""></button></div><p id="cast-volume-help" class="help" hidden>Connect the TV remote to adjust volume.</p>
@@ -401,6 +430,8 @@ window.renderCast=function(){
       $('#cast-subtitle-tools').onclick=()=>window.openSubtitleTools?.();
       $('#cast-subtitle').onchange=event=>castCommand({action:'subtitle',subtitle:event.target.value},event.target);
       $('#cast-server').onchange=event=>castCommand({action:'server',provider:event.target.value},event.target);
+      $('#cast-autonext').onchange=event=>castCommand({action:'autoNext',enabled:event.target.value==='on'},event.target);
+      $('#cast-sleep').onchange=event=>{const value=event.target.value;if(value!=='keep')void castCommand({action:'sleep',sleep:/^\d+$/.test(value)?Number(value):value},event.target);};
       $('#cast-quality').onchange=event=>{const quality=qualityValue(event.target.value);void castCommand({action:'quality',quality},event.target).then(ok=>{if(ok)rememberQualityMode(quality);if(ok&&[480,720,1080].includes(quality)){movieQuality=String(quality);storage.set('remote-movie-quality',movieQuality);}});};
       for(const [id,key]of [['cast-mute','MUTE'],['cast-volume-down','VOLDOWN'],['cast-volume-up','VOLUP']])$('#'+id).onclick=event=>snapshot.cast.screen?action('screen/volume',{id:snapshot.cast.id,key},event.currentTarget):action('key',{key},event.currentTarget);
       $('#cast-browse').onclick=()=>window.browseMovies();
@@ -416,6 +447,7 @@ window.renderCast=function(){
   if($('#cast-status').parentElement!==statusHost){if(opening||inline)statusHost.prepend($('#cast-status'));else $('#cast-player-identity').after($('#cast-status'));}
   $('#cast-episodes').hidden=opening||!castSeries(cast);
   $('#cast-next').disabled=!ready||cast.busy||!helperOnline;
+  renderSeriesFlow(cast,opening);
   const refill=helperOnline&&cast.refill;
   $('#cast-refill').hidden=!refill;
   $('.cast-playing').classList.toggle('recovering',Boolean(!opening&&(refill||!helperOnline||cast.transitionError)));

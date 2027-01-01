@@ -38,6 +38,7 @@ export class Store {
       this.data = JSON.parse(fs.readFileSync(this.file,'utf8'));
       if (this.data.version !== 1 || !/^[a-f0-9]{64}$/.test(this.data.accessKey)) throw new Error('Invalid saved settings.');
       if (this.data.autoReconnect !== undefined && typeof this.data.autoReconnect !== 'boolean') throw new Error('Invalid reconnect setting.');
+      if (this.data.autoNext !== undefined && typeof this.data.autoNext !== 'boolean') throw new Error('Invalid next episode setting.');
       if (this.data.profile) this.data.profile = profile(this.data.profile);
       if (!Array.isArray(this.data.shortcuts) || this.data.shortcuts.length > 40) throw new Error('Invalid saved shortcuts.');
       this.data.shortcuts = this.data.shortcuts.map(shortcut);
@@ -83,6 +84,18 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
   };
   const viewers=household(library),screens=cast?(cast.screens??=new Screens()):new Screens();
   const sessions=cast?(cast.sessions??=new PlaybackSessions(cast,screens)):null;
+  // The playback manager asks which episode follows the one on screen.
+  if(cast&&!cast.episodeGuide){
+    const tmdb=m=>m.source==='tmdb'&&cinema.database;
+    const series=async m=>{catalog.remember?.(m);return catalog.details(m.id,{source:m.source,type:'tv'});};
+    cast.episodeGuide={
+      seasons:async m=>(tmdb(m)?await cinema.database.details({id:m.id,type:'tv',source:'tmdb'}):await series(m)).seasons,
+      episodes:async(m,season)=>{
+        if(tmdb(m))return (await cinema.database.episodes({id:m.id,type:'tv',source:'tmdb',season})).episodes;
+        await series(m);
+        return (await catalog.episodes(m.id,season,{source:m.source,type:'tv'})).episodes;
+      }};
+  }
   const transfers=uploads;
   const state = (selected=library,id='main',player=sessions?.tv,controller) => ({...(viewers?{viewer:viewers.info(id)}:{}),screens:screens.list(controller),playbackActive:sessions?.active()||false,youtube:youtube.status(),notifications:push?{version:1}:null,subtitles:subtitles?.status()||null,installation:{secure:Boolean(tlsOptions),httpsPort:secureConfig?.port||null,...(allowLocalName&&!tlsOptions?{localName}:{})},profile:store.data.profile,shortcuts:store.data.shortcuts,paired:Boolean(store.data.pairing),autoReconnect:store.data.autoReconnect !== false,cast:player?.snapshot()||{state:'idle'},catalog:catalog?{version:3,...(cinema.database?{tmdb:{region:cinema.database.region}}:{})}:null,library:selected?.status()||null,...tv.snapshot()});
   const protocol=tlsOptions?'https:':'http:';

@@ -2358,7 +2358,7 @@ html[data-cinema-open][data-services-open]{--services-bg:#38151e;--view-bg:var(-
  content:"";position:absolute;inset:0 var(--inset) auto calc(var(--inset) + 30px);
  height:1px;background:#ffffff10;pointer-events:none
 }
-#sheet.personal .cinema-rows :is(.delivery>summary,#cast-server-picker,#cast-browse,#library-mark-watched,#library-remove){
+#sheet.personal .cinema-rows :is(.delivery>summary,#cast-server-picker,#cast-autonext-picker,#cast-sleep-picker,#cast-browse,#library-mark-watched,#library-remove){
  display:flex;align-items:center;justify-content:flex-start;gap:11px;width:100%;min-height:54px;height:auto;
  margin:0;padding:11px var(--inset);background:none;border:0;box-shadow:none;border-radius:14px;
  text-align:left;white-space:normal;color:#f4f3f6;font:650 .92rem/1.4 Manrope,sans-serif
@@ -2369,7 +2369,17 @@ html[data-cinema-open][data-services-open]{--services-bg:#38151e;--view-bg:var(-
 #sheet.personal #cast-timeline .player-captions img{width:22px;height:22px;filter:var(--icon)}
 #sheet.personal #cast-timeline .player-captions span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #sheet.personal .cinema-rows #cast-server-picker{--row-symbol:url(/icons/cinema-server.svg)}
-#sheet.personal .cinema-rows :is(#library-mark-watched,#library-remove,#cast-server-picker):before{
+#sheet.personal .cinema-rows #cast-autonext-picker{--row-symbol:url(/icons/cinema-next.svg)}
+#sheet.personal .cinema-rows #cast-sleep-picker{--row-symbol:url(/icons/cinema-moon.svg)}
+#sheet.personal .cinema-rows #cast-sleep-row{display:block}
+#sheet.personal .cinema-rows #cast-sleep-help{margin:-6px var(--inset) 12px calc(var(--inset) + 30px);font-size:.8rem;line-height:1.45;color:#b9b8bf}
+#sheet #cast-sleep-help{margin:2px 0 14px}
+#up-next{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin:10px 0 14px}
+#up-next[hidden]{display:none}
+#sheet #up-next-count{margin:0;font-size:.9rem;color:var(--muted);font-variant-numeric:tabular-nums;text-align:left}
+#sheet #up-next button{flex:none;width:auto;min-height:44px;margin:0;padding:0 2px;background:none;border:0;box-shadow:none;color:var(--text);font-size:.9rem;font-weight:650}
+#sheet #up-next button:disabled{opacity:.5}
+#sheet.personal .cinema-rows :is(#library-mark-watched,#library-remove,#cast-server-picker,#cast-autonext-picker,#cast-sleep-picker):before{
  content:"";display:block;position:static;flex:none;width:19px;height:19px;background:var(--row-icon);
  mask:var(--row-symbol) center/contain no-repeat;opacity:1;margin:0
 }
@@ -2379,9 +2389,9 @@ html[data-cinema-open][data-services-open]{--services-bg:#38151e;--view-bg:var(-
  width:16px;height:16px;flex:none;opacity:.7;margin:0
 }
 #sheet.personal .cinema-rows #cast-browse img:last-child{margin-left:auto}
-#sheet.personal .cinema-rows #cast-server-picker .picker-prefix,
+#sheet.personal .cinema-rows :is(#cast-server-picker,#cast-autonext-picker,#cast-sleep-picker) .picker-prefix,
 #sheet.personal .cinema-rows .delivery>summary [data-read=label]{font:inherit}
-#sheet.personal .cinema-rows #cast-server-picker .picker-value,
+#sheet.personal .cinema-rows :is(#cast-server-picker,#cast-autonext-picker,#cast-sleep-picker) .picker-value,
 #sheet.personal .cinema-rows .delivery>summary [data-read=total]{font:600 .86rem/1.4 Manrope,sans-serif;color:#c2c1cb;text-align:right;white-space:normal;overflow-wrap:anywhere}
 #sheet.personal .cinema-rows .delivery>summary [data-read=total]{flex:none}
 #sheet.personal .cinema-rows #cast-browse img:first-child{opacity:.78}

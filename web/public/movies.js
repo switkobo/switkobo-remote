@@ -771,7 +771,34 @@ function episodeCard(g,e,entry,current,watched){
   '<strong>'+esc(e.title||'Episode '+number)+'<small>E'+number+' &nbsp; '+esc(status)+'</small></strong>'+
   cinemaIcon(current?'tv':watched?'check':g.origin==='preview'?'chevron-right':'play')+'</button>';
 }
-function episodeFeature(g,episode,saved,next){
+// The server counts down to the next episode. This only mirrors it.
+let upNextClock=null,upNextTimer=0;
+const upNextBar='<div id="up-next" role="group" aria-label="Next episode" hidden><span id="up-next-count"></span><span class="sr-only" role="status"></span><button id="up-next-cancel" type="button">Cancel countdown</button></div>';
+function syncUpNext(){
+ const bar=$('#up-next'),cast=snapshot?.cast,g=guide,next=cast?.upNext;
+ const counting=Boolean(bar&&next&&g?.origin==='player'&&cast.id===g.session&&cast.state==='ended'&&sheet.open);
+ if(!counting){
+  upNextClock=null;clearInterval(upNextTimer);upNextTimer=0;
+  if(bar)bar.hidden=true;
+  return;
+ }
+ const now=performance.now(),reported=now+next.seconds*1000;
+ if(upNextClock?.id!==cast.id||Math.abs(upNextClock.deadline-reported)>2500)upNextClock={id:cast.id,deadline:reported};
+ const seconds=Math.max(0,Math.ceil((upNextClock.deadline-now)/1000));
+ const label='Starts in '+seconds+(seconds===1?' second':' seconds');
+ const count=$('#up-next-count');
+ if(count.textContent!==label)count.textContent=label;
+ if(bar.hidden){
+  bar.hidden=false;
+  bar.querySelector('[role=status]').textContent='The next episode starts automatically.';
+ }
+ const cancel=$('#up-next-cancel');
+ cancel.disabled=!helperOnline||Boolean(castPendingAction);
+ cancel.onclick=event=>castCommand({action:'cancelNext'},event.currentTarget);
+ upNextTimer||=setInterval(syncUpNext,500);
+}
+sheet.addEventListener('close',syncUpNext);
+function episodeFeature(g,episode,saved,next,bar=''){
  const line=episode?'S'+g.season+' E'+episode.number+' &nbsp; '+esc(episode.title||''):'';
  const resume=saved&&!saved.completed&&saved.position>=10&&saved.duration>saved.position;
  const playing=activeCast()&&snapshot.cast.historyKey==='tv:'+g.item.id+':'+g.season+':'+episode?.number;
@@ -780,7 +807,7 @@ function episodeFeature(g,episode,saved,next){
  const action=upcoming?'Play next episode':label;
  return '<section class="episode-feature">'+cover(g.item,true,true)+'<h3>'+esc(g.item.title)+'</h3><p>'+line+'</p>'+
  (episode?'<button id="'+(upcoming?'guide-next':'episode-feature-play')+'" class="primary wide">'+cinemaIcon('play')+action+'</button>':'')+
- (next&&!upcoming?'<button id="guide-next" class="episode-up-next"><span>Next: S'+g.season+' E'+next.number+'</span><strong>'+esc(next.title||'Episode '+next.number)+'</strong>'+cinemaIcon('chevron-right')+'</button>':'')+'</section>';
+ bar+(next&&!upcoming?'<button id="guide-next" class="episode-up-next"><span>Next: S'+g.season+' E'+next.number+'</span><strong>'+esc(next.title||'Episode '+next.number)+'</strong>'+cinemaIcon('chevron-right')+'</button>':'')+'</section>';
 }
 function renderEpisodes(g=guide){
  if(!g || !guideActive(g))return;
@@ -797,7 +824,7 @@ function renderEpisodes(g=guide){
  }
  const selected=seasons.find(s=>s.number===g.season);
  const signature=JSON.stringify([g.anchor,g.season,g.number,g.sequence,g.loading,g.error,active,finished,cast?.id,libraryUI.revision,helperOnline]);
- if(g.signature===signature&&$('#episode-guide'))return;
+ if(g.signature===signature&&$('#episode-guide')){syncUpNext();return;}
  g.signature=signature;
  const old=$('#episode-guide'),scroll=body.scrollTop,rail=$('#episode-seasons')?.scrollLeft||0,focus=document.activeElement?.id;
  if(!g.inline){
@@ -821,7 +848,7 @@ function renderEpisodes(g=guide){
  }).join('');
  const refresh=old?.dataset.guideSeason===String(g.season)&&old.querySelector('.scene-row');
  body.innerHTML='<div id="episode-guide" data-guide-season="'+g.season+'" class="'+(refresh?'refreshing':'')+'">'+
- (g.inline?'<h3>Episodes</h3>':personal?episodeFeature(g,spotlight,spotlight===selectedEpisode?progress:null,next):'<section class="episode-intro"><div class="movie-art" '+(g.item.poster?'data-poster-key="'+esc(catalogKey(g.item))+'"':'')+'><img class="poster-fallback" src="/icons/cinema-series.svg" alt=""></div><div><h3>'+esc(g.item.title)+'</h3><p>'+status+'</p></div></section>')+
+ (g.inline?'<h3>Episodes</h3>':personal?episodeFeature(g,spotlight,spotlight===selectedEpisode?progress:null,next,finished?upNextBar:''):'<section class="episode-intro"><div class="movie-art" '+(g.item.poster?'data-poster-key="'+esc(catalogKey(g.item))+'"':'')+'><img class="poster-fallback" src="/icons/cinema-series.svg" alt=""></div><div><h3>'+esc(g.item.title)+'</h3><p>'+status+'</p></div></section>'+(finished?upNextBar:''))+
  (next&&(!personal||g.inline)?'<button id="guide-next"><img alt="" src="/icons/cinema-play.svg"><span><strong>'+esc(next.title||'Episode '+next.number)+'</strong>Next episode (S'+g.season+' E'+next.number+')</span></button>':'')+
  '<div id="episode-seasons" role="group" aria-label="Seasons"><span>Season</span>'+[...seasons].sort((a,b)=>(a.number||Infinity)-(b.number||Infinity)).map(s=>'<button id="guide-season-'+s.number+'" data-season="'+s.number+'" aria-label="'+seasonLabel(s.number)+'" aria-pressed="'+(s.number===g.season)+'">'+(personal?seasonLabel(s.number):s.number||'Specials')+'</button>').join('')+'</div>'+
  (personal&&g.loading?cinemaSkeleton('episodes','Loading episodes'):'<p id="episode-info" role="status">'+esc(g.loading?'Loading '+seasonLabel(g.season).toLowerCase()+'…':g.error||[(selected?.name&&selected.name!==seasonLabel(g.season)?selected.name:''),rows.length+(rows.length===1?' episode':' episodes'),g.last?'Last listed episode':''].filter(Boolean).join(', '))+'</p>')+
@@ -851,7 +878,8 @@ function renderEpisodes(g=guide){
    if(catalogUI.mode==='detail'&&catalogUI.episode===spotlight.number)$('#movie-play')?.click();
   };
  }
- if($('#guide-next'))$('#guide-next').onclick=()=>selectGuideEpisode(g,next);
+ if($('#guide-next'))$('#guide-next').onclick=event=>snapshot.cast?.upNext&&finished?castCommand({action:'next'},event.currentTarget):selectGuideEpisode(g,next);
+ syncUpNext();
  if($('#guide-retry'))$('#guide-retry').onclick=()=>fetchGuide(g,g.season,true);
  loadCatalogPosters();
  body.scrollTop=old?scroll:0;
