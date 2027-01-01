@@ -24,7 +24,15 @@ test('pause, seek, subtitles and stop send authenticated session controls once',
  await page.locator('#cast-seek').dispatchEvent('change');await expect(page.locator('#cast-elapsed')).toHaveText('20:00');
  await choose(page,'Subtitles','0');await expect(page.locator('#cast-subtitle')).toHaveValue('0');
  const commands=await(await request.get('/__test/commands')).json();expect(commands).toEqual([{cast:'pause'},{cast:'play'},{cast:'seek',position:1200},{cast:'subtitle',subtitle:'0'}]);
- await page.getByRole('button',{name:'Stop playback',exact:true}).click();await expect(page.locator('#movie-play')).toBeEnabled();
+ // Let the subtitle picker finish closing before scrolling to the final control.
+ await expect(page.locator('.picker-popup')).toHaveCount(0);
+ const stop=page.getByRole('button',{name:'Stop playback',exact:true});
+ await stop.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+ await expect(stop).toBeInViewport({ratio:1});
+ const stopped=page.waitForResponse(r=>r.url().endsWith('/api/cast/control')&&r.request().postDataJSON().action==='stop');
+ await stop.click();
+ expect((await stopped).ok()).toBe(true);
+ await expect(page.locator('#movie-play')).toBeEnabled();
 });
 test('source errors return to the selected title and the sheet supports keyboard dismissal',async({page,request})=>{
  await page.locator('#play-on-tv').click();await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await page.locator('#movie-play').click();await request.get('/__test/cast-error');

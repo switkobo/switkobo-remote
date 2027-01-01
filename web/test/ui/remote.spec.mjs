@@ -399,7 +399,10 @@ test('TV picker discovers, guides approval, cancels and confirms only a real con
  await page.screenshot({path:'test-results/'+testInfo.project.name+'-tv-pairing.png',animations:'disabled',scale:'css'});
  await page.getByRole('button',{name:'Cancel connection'}).click();
  await expect(page.getByRole('button',{name:'Try again',exact:true})).toBeVisible();
+ const reconnect=page.waitForResponse(r=>r.url().endsWith('/api/connect')&&r.request().method()==='POST');
  await page.getByRole('button',{name:'Try again',exact:true}).click();
+ expect((await reconnect).ok()).toBe(true);
+ await expect(page.locator('#pairing-title')).toHaveText('Check your TV');
  await request.get('/__test/online');
  await expect(page.locator('#pairing-title')).toHaveText('You’re connected');
  await page.getByRole('button',{name:'Open remote',exact:true}).click();
