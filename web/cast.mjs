@@ -1,6 +1,6 @@
 import {DeliveryMeter,mediaRate} from './delivery-meter.mjs';
 import {QualityPolicy} from './quality-policy.mjs';
-import {PlayerPreview,ProviderRace,routes,automaticOrder} from './provider-race.mjs';
+import {PlayerPreview,ProviderRace,routes,automaticOrder} from './provider-race.mjs';import {ProviderHistory} from './provider-history.mjs';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -107,8 +107,8 @@ export function anticipate(previous,{position,ahead,now,risk,slowPolls}){
   return {position,ahead,now,drain,warning,pause};
 }
 export class CastManager{
-  constructor({store,port=48765,addresses=[],sourceFactory=()=>new MovieSource(),playerFactory=address=>new TVPlayer(address,{brand:store.data.profile?.brand}),adapter=address=>wakeTargets(address).map(t=>t.local).find(a=>addresses.includes(a)),spawnProcess=spawn,relayFactory=createMediaRelay,mediaKey=null,library=null,subtitleStore=null,journal=null,usage=null,catalog=null,episodeGuide=null,nextDelay=NEXT_DELAY}={}){
-    this.usage=usage;this.catalog=catalog;this.speeds=new Map();this.episodeGuide=episodeGuide;this.nextDelay=nextDelay;this.chain=0;
+  constructor({store,port=48765,addresses=[],sourceFactory=()=>new MovieSource(),playerFactory=address=>new TVPlayer(address,{brand:store.data.profile?.brand}),adapter=address=>wakeTargets(address).map(t=>t.local).find(a=>addresses.includes(a)),spawnProcess=spawn,relayFactory=createMediaRelay,mediaKey=null,library=null,subtitleStore=null,journal=null,usage=null,catalog=null,history=null,episodeGuide=null,nextDelay=NEXT_DELAY}={}){
+    this.usage=usage;this.catalog=catalog;this.speeds=history||new ProviderHistory();this.episodeGuide=episodeGuide;this.nextDelay=nextDelay;this.chain=0;
     Object.assign(this,{store,port,addresses,sourceFactory,playerFactory,adapter,spawnProcess,relayFactory,mediaKey,library,subtitleStore,journal});this.data=idle();this.connections=new Set();this.generation=0;
   }
   fork(){return new CastManager(this);}
@@ -645,7 +645,7 @@ export class CastManager{
       const position=this.data.position;
       this.hold={started:Date.now(),position,pages:this.fallbackRoutes(),view:this.rendition};
       this.rendition.refilling=true;
-      if(this.watch?.provider)this.speeds.set(this.watch.provider,90000);
+      if(this.watch?.provider)this.speeds.stall(this.watch.type,this.watch.provider);
       Object.assign(this.data,{state:'paused',message:'Buffering video…',transitionError:''});
       this.trace.event({event:'buffer-pause'});this.recordDiagnostics('buffer-pause',true);this.observeProgress(true);
       void this.buildReserve(this.rendition,position,30).catch(()=>{});

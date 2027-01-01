@@ -56,15 +56,13 @@ export function routes(m,catalog,sharedBrowser){
 }
 
 // Keep manual starts and in-player switching independent of Auto eligibility.
-// Keep one ranking per running helper. Only observed outcomes change it.
-export function automaticOrder(media,speeds=new Map(),previous){
+// Rank by the saved provider history for this kind of title, lowest expected
+// cost first. Only observed outcomes change it. A trial provider leads one
+// race so a demoted provider can prove itself again.
+export function automaticOrder(media,speeds=new Map(),previous,trial){
  const names=media.type==='movie'?['bikiniflix','movy','shuttletv']:['shuttletv','movy','bikiniflix'];
- const cost=name=>(speeds.get(name)??40000)-(name===previous?2000:0);
+ const cost=name=>name===trial?-1:(speeds.get(name,media.type)??40000)-(name===previous?2000:0);
  return names.sort((a,b)=>cost(a)-cost(b));
-}
-function penalize(owner,name){
- const scores=owner.speeds;
- scores.set(name,Math.min(150000,Math.max(65000,(scores.get(name)??40000)+30000)));
 }
 
 // One guarded Chromium process per cast, with separate cookies and pages.
@@ -88,7 +86,8 @@ export class PlayerPreview{
    return playbackBrowser(this.egress.proxy);
   })();
   this.launch.catch(()=>this.close());
-  this.name=automaticOrder(media,owner.speeds)[0];
+  this.trial=owner.speeds.trial?.(media.type,automaticOrder(media));
+  this.name=automaticOrder(media,owner.speeds,undefined,this.trial)[0];
   this.job=this.source.open(routes(media)[this.name](),{
    signal:this.controller.signal,sharedBrowser:()=>this.launch,preview:this
   });
@@ -158,13 +157,14 @@ export class ProviderRace {
     const first=candidates[0];
     // Prefer a recent provider only when it is close to ready. Keep it as
     // a backup if a different player already has a validated playlist.
-    const gap=(this.owner.speeds?.get(ready.name)??40000)-(this.owner.speeds?.get(first.name)??40000);
+    const cost=c=>this.owner.speeds?.get(c.name,this.media.type)??40000;
+    const gap=cost(ready)-cost(first);
     if(first!==ready&&gap>8000&&rank(ready)!==0){
       this.rankDeadline??=Date.now()+Math.min(1600,Math.round(gap/20));
       const left=this.rankDeadline-Date.now();
       if(left>0){this.grace=setTimeout(()=>this.schedule(),left);return;}
     }
-    const wait=(first.previous?1200:350)-(Date.now()-this.started);
+    const wait=(first.trial?1600:first.previous?1200:350)-(Date.now()-this.started);
     // Allow one short discovery window, without buffering a second movie.
     if(prefer4K&&!uhd&&candidates.some(c=>!c.grant)){
       this.uhdDeadline??=Date.now()+3000;
@@ -262,7 +262,7 @@ export class ProviderRace {
       return c;
     }catch(error){
       stats.state=this.closed||this.winner?'cancelled':signal.aborted?'timeout':'unavailable';
-      if(['timeout','unavailable'].includes(stats.state))penalize(owner,name);
+      if(['timeout','unavailable'].includes(stats.state))owner.speeds.fail(this.media.type,name);
       this.drop(c);
       throw error;
     }finally{clearTimeout(timer);}
@@ -280,12 +280,12 @@ export class ProviderRace {
     const eligible=automaticOrder(this.media);
     const previous=[...((owner.sessionLibrary||owner.library)?.entries?.values()||[])].filter(e=>e.media?.id===this.media.id&&e.media.type===this.media.type&&eligible.includes(e.media.provider)).sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.media.provider;
     const pages=routes(this.media,owner.catalog,()=>this.browser());
-    const ordered=automaticOrder(this.media,owner.speeds,previous).map(name=>[name,pages[name]]);
-
+    const trial=this.preview?this.preview.trial:owner.speeds.trial?.(this.media.type,eligible);
+    const ordered=automaticOrder(this.media,owner.speeds,previous,trial).map(name=>[name,pages[name]]);
 
     for(const [name,route] of ordered){
       const preview=name===this.preview?.name?this.preview:null;
-      const c={name,route,preview,previous:name===previous,controller:new AbortController(),trace:new PlaybackTrace(),source:preview?.source||owner.sourceFactory()};
+      const c={name,route,preview,previous:name===previous,trial:name===trial,controller:new AbortController(),trace:new PlaybackTrace(),source:preview?.source||owner.sourceFactory()};
       owner.meter?.attach(c.source,name);
       this.pending.add(c);
       c.job=this.attempt(c);
@@ -321,7 +321,7 @@ export class ProviderRace {
     const sample=this.owner.meter?.sample(w.source);
     const ms=(Date.now()-this.started)+Math.min(45000,(stats.retries||0)*5000)+
       (sample?.stalled?30000:sample?.measured?Math.round(12000/Math.max(.5,sample.mbps)):0);
-    s.set(w.name,Math.round((s.get(w.name)??ms)*.6+ms*.4));
+    s.start(this.media.type,w.name,ms);
   }
   confirm(){
     if(this.confirmed)return;
@@ -330,9 +330,12 @@ export class ProviderRace {
     this.backup=null;
   }
   markFailed(){
-    if(!this.winner||this.markedFailed||this.confirmed)return;
+    if(!this.winner||this.markedFailed)return;
     this.markedFailed=true;
-    penalize(this.owner,this.winner.name);
+    // Before sustained playback this is a failed start. Afterwards it is a
+    // mid-playback error, unless the viewer has since picked another server.
+    if(!this.confirmed)this.owner.speeds.fail(this.media.type,this.winner.name);
+    else if(this.owner.watch?.provider===this.winner.name)this.owner.speeds.stall(this.media.type,this.winner.name);
   }
   async replace(duration){
     this.markFailed();
