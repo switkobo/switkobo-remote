@@ -5,6 +5,18 @@ import {ProviderHistory} from '../provider-history.mjs';
 import {automaticOrder} from '../provider-race.mjs';
 import {CastManager} from '../cast.mjs';
 const DAY=86400000,movie={type:'movie',id:'157336',title:'Interstellar'},series={type:'tv',id:'249522',title:'Beast Games',season:3,episode:1};
+test('independent screens share persistent provider performance but keep their own playback state',t=>{
+ const {open}=setup(t);
+ const tv=new CastManager({history:open()}),phone=tv.fork(),laptop=tv.fork();
+ assert.notEqual(phone.data,laptop.data);
+ assert.notEqual(tv.data,phone.data);
+ phone.speeds.start('tv','shuttletv',9000);
+ laptop.speeds.stall('tv','shuttletv');
+ const saved=open().report().tv.shuttletv;
+ assert.equal(saved.successes,1);
+ assert.equal(saved.midPlaybackErrors,1);
+ assert.deepEqual(tv.speeds.report().tv.shuttletv,saved);
+});
 function setup(t){
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'tv-history-'));
  t.after(()=>{assert.equal(path.dirname(directory),os.tmpdir());fs.rmSync(directory,{recursive:true,force:true});});

@@ -111,7 +111,7 @@ export class CastManager{
     this.usage=usage;this.catalog=catalog;this.speeds=history||new ProviderHistory();this.episodeGuide=episodeGuide;this.nextDelay=nextDelay;this.chain=0;
     Object.assign(this,{store,port,addresses,sourceFactory,playerFactory,adapter,spawnProcess,relayFactory,mediaKey,library,subtitleStore,journal});this.data=idle();this.connections=new Set();this.generation=0;
   }
-  fork(){return new CastManager(this);}
+  fork(){return new CastManager({...this,history:this.speeds});}
   delivery(){
     if(!this.meter)return null;
     const view=this.rendition||this.source;
