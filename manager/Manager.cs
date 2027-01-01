@@ -23,6 +23,8 @@ partial class Manager {
     static bool busy,online,check;
     static string source="",previous="",release="";
     static bool publishing;
+    static string alerted="";
+    const string Missing="Not available";
     static DispatcherTimer timer=new DispatcherTimer();
     static T Find<T>(string name) where T:class {return window.FindName(name) as T;}
     static Button Btn(string name){return Find<Button>(name);}
@@ -163,8 +165,26 @@ partial class Manager {
         Btn("Toggle").IsEnabled=!busy&&online&&(service=="Running"||service=="Stopped");
         Find<TextBox>("Host").IsEnabled=!busy;
     }
+    static string PowerState(string value){
+        switch(value){
+            case "CHARGING":return "Charging";
+            case "DISCHARGING":return "On battery";
+            case "FULL":return "Full";
+            case "NOT_CHARGING":return "Not charging";
+            default:return Missing;
+        }
+    }
+    // The Pixel decides which alerts apply, using the limits in health.mjs.
+    static string AlertText(string code,string level,string temp){
+        switch(code){
+            case "critical":return "The Pixel is very hot at "+temp+" °C. Stop playback and let it cool before leaving it unattended.";
+            case "hot":return "The Pixel is running hot at "+temp+" °C. Give it more airflow or pause playback.";
+            case "low":return "Battery is at "+level+"% and not charging. Check the charger and cable.";
+            default:return "";
+        }
+    }
     static void Display(Dictionary<string,object> data){
-        Func<string,string> get=k=>data.ContainsKey(k)?Convert.ToString(data[k]):"";
+        Func<string,string> get=k=>data.ContainsKey(k)?Convert.ToString(data[k],System.Globalization.CultureInfo.InvariantCulture):"";
         online=true;service=get("service");
         previous=get("previous");release=get("release");
         Btn("Rollback").ToolTip=previous==""?"No previous release yet":"Restore "+previous;
@@ -178,19 +198,34 @@ partial class Manager {
         Set("DeviceAge",Duration(get("uptime")));
         Set("Tv",get("tv")==""?"TV":get("tv"));Set("Connection",Title(get("connection")));
         Label("Connection").Foreground=Color(Title(get("connection"))=="Connected"?"#B6F68B":"#FFBD78");
-        Set("Battery",get("battery")==""?"Unknown":get("battery")+"%");
+        Set("Battery",get("battery")==""?Missing:get("battery")+"%");
         int percent;
         int.TryParse(get("battery"),out percent);
         Find<Border>("Charge").RenderTransform=new ScaleTransform(Math.Min(100,Math.Max(0,percent))/100.0,1);
-        Set("Power",Title(get("power")));
-        Set("Temp",get("temp")==""?"Unknown":get("temp")+" °C");Set("Health",get("health")=="DEAD"?"Fault detected":Title(get("health")));
+        Set("Power",PowerState(get("power")));
+        Set("Temp",get("temp")==""?Missing:get("temp")+" °C");
+        Set("Health",get("health")=="DEAD"?"Fault detected":get("health")==""?Missing:Title(get("health")).Replace('_',' '));
         Label("Health").Foreground=Color(get("health")=="DEAD"?"#FFBD78":"#C1C4CA");
         Set("Memory",get("rss")==""?"Unknown":get("rss")+" MB");
         Set("Device",get("free")==""?"Unknown":get("free")+" MB");
         Set("Footer","TV Remote build "+get("version"));
-        bool warning=get("health")!=""&&get("health")!="GOOD";
-        Find<Border>("Warning").Visibility=warning?Visibility.Visible:Visibility.Collapsed;
-        Set("Alert",get("health")=="DEAD"?"Unplug the Pixel and have the battery inspected before leaving it unattended.":"Check the battery on the Pixel. Health is "+Title(get("health"))+".");
+        var alerts=new List<string>();
+        string active=get("health")=="GOOD"?"":get("health");
+        var codes=data.ContainsKey("alerts")?data["alerts"] as System.Collections.IEnumerable:null;
+        if(codes!=null&&!(codes is string))foreach(object code in codes){
+            string text=AlertText(Convert.ToString(code),get("battery"),get("temp"));
+            if(text!=""){alerts.Add(text);active+=" "+code;}
+        }
+        if(get("health")=="DEAD")alerts.Add("Unplug the Pixel and have the battery inspected before leaving it unattended.");
+        else if(get("health")!=""&&get("health")!="GOOD")alerts.Add("Check the battery on the Pixel. Health is "+Title(get("health")).Replace('_',' ').ToLower()+".");
+        Find<Border>("Warning").Visibility=alerts.Count>0?Visibility.Visible:Visibility.Collapsed;
+        Set("Alert",string.Join("\n",alerts));
+        // Log a warning when it starts or changes, not on every reading.
+        if(alerted!=active){
+            foreach(string text in alerts)Activity(text);
+            if(alerts.Count==0)Activity("Pixel battery warnings cleared.");
+            alerted=active;
+        }
         string message="Server "+service.ToLower()+". TV "+Title(get("connection")).ToLower()+".";
         if(summary!=message){summary=message;Activity(message);}
     }
@@ -372,10 +407,18 @@ partial class Manager {
         window.Top=area.Top+(area.Height-window.Height)/2;
         var viewport=Find<ScrollViewer>("Viewport");
         var body=Find<Grid>("Body");
+        var warning=Find<Border>("Warning");
+        // Grow the page when battery warnings extend past the sidebar.
+        Action fit=()=>{
+            double needed=warning.IsVisible?warning.TranslatePoint(new Point(0,warning.ActualHeight),body).Y+26:0;
+            body.Height=Math.Max(Math.Max(639,needed),viewport.ActualHeight);
+        };
         viewport.SizeChanged+=(s,e)=>{
             viewport.HorizontalScrollBarVisibility=viewport.ActualWidth<875?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled;
-            body.Height=Math.Max(639,viewport.ActualHeight);
+            fit();
         };
+        warning.SizeChanged+=(s,e)=>fit();
+        warning.IsVisibleChanged+=(s,e)=>window.Dispatcher.BeginInvoke(fit,DispatcherPriority.Loaded);
     }
     [STAThread] static int Main(string[] args){
         check=Array.IndexOf(args,"--check")>=0;
