@@ -124,14 +124,19 @@ partial class Manager {
         if(Valid(lastIp))return lastIp;
         throw new Exception("Local name unavailable. Enter the Pixel's Wi-Fi IP.");
     }
-    static Dictionary<string,object> Query(string command,string payload=null){
-        string target=Resolve();
+    static ProcessStartInfo ManagerSsh(string command,bool input,string target=null){
+        target=target??Resolve();
         if(!File.Exists(Path.Combine(Dir,"manager"))||!File.Exists(Path.Combine(Dir,"hosts")))throw new Exception("The Windows SSH pairing files are missing.");
         var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"OpenSSH\ssh.exe"),
             "-F none -T -o BatchMode=yes -o ConnectTimeout=5 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=hosts -o HostKeyAlias=switkobo-pixel -i manager -p 48767 u0_a220@"+target+" "+command);
         info.WorkingDirectory=Dir;info.UseShellExecute=false;info.CreateNoWindow=true;
         info.RedirectStandardOutput=true;info.RedirectStandardError=true;info.StandardOutputEncoding=Encoding.UTF8;
-        info.RedirectStandardInput=payload!=null;
+        info.RedirectStandardInput=input;
+        return info;
+    }
+    static Dictionary<string,object> Query(string command,string payload=null,string target=null){
+        target=target??Resolve();
+        var info=ManagerSsh(command,payload!=null,target);
         using(var proc=Process.Start(info)){
             var output=proc.StandardOutput.ReadToEndAsync();var error=proc.StandardError.ReadToEndAsync();
             if(payload!=null){
@@ -140,7 +145,7 @@ partial class Manager {
                 if(!send.Wait(45000)){proc.Kill();throw new Exception("Upload timed out. Check Wi-Fi.");}
                 proc.StandardInput.Close();
             }
-            if(!proc.WaitForExit(command=="deploy"||command=="rollback"?110000:32000)){proc.Kill();throw new Exception("No response. Refresh to check the last action.");}
+            if(!proc.WaitForExit(command=="deploy"||command=="rollback"?110000:command=="wireless"?8000:32000)){proc.Kill();throw new Exception("No response. Refresh to check the last action.");}
             if(proc.ExitCode!=0)throw new Exception(error.Result.Contains("HOST IDENTIFICATION")?"Host key mismatch. Recheck the Pixel over USB.":error.Result.Trim().Length>0?error.Result.Trim():"The Pixel rejected the action.");
             var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(output.Result);
             if(data.ContainsKey("error"))throw new Exception(data["error"].ToString());
@@ -408,7 +413,7 @@ partial class Manager {
         Btn("Restart").Click+=(s,e)=>Change("restart");
         Btn("Toggle").Click+=(s,e)=>Change(service=="Stopped"?"start":"stop");
         Btn("Logs").Click+=async(s,e)=>await Execute("logs");
-        Btn("ControlPixel").Click+=async(s,e)=>await ControlPixel();
+        Btn("ControlPixel").Click+=(s,e)=>ShowPixel();
         Btn("PixelQR").Click+=async(s,e)=>await OpenPixelQR(window,Btn("PixelQR"));
         Btn("QR").Click+=async(s,e)=>await Execute("qr");
         Btn("Backup").Click+=async(s,e)=>await Execute("backup");
@@ -435,7 +440,7 @@ partial class Manager {
                 using(var f=File.Create(Path.Combine(Dir,"check.png")))encoder.Save(f);
                 app.Shutdown(ok?0:1);return;
             }
-            if(Array.IndexOf(args,"--control")>=0)await ControlPixel();
+            if(Array.IndexOf(args,"--control")>=0)ShowPixel();
             timer.Start();
         };
         if(check){

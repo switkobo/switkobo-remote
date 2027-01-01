@@ -17,7 +17,7 @@ export function inspectFile(file,signal){
    const video=text.match(/Stream #0:\d+[^\n]*Video: (?:h264|hevc)\b[^\n]*?\b\d{2,5}x(\d{2,5})\b/);
    const duration=time&&Number(time[1])*3600+Number(time[2])*60+Number(time[3]);
    if(!video||!(duration>0&&duration<=86400)||/Audio: (?!aac\b)/.test(text))return fail();
-   resolve({height:Number(video[1]),duration});
+   resolve({height:Number(video[1]),duration,avc:video[0].includes('Video: h264')});
   });
  });
 }
@@ -136,4 +136,62 @@ export function createMediaRelay({source,index,offset,subtitleDirectory,spawnPro
  const feed=(playlist,start,destination)=>{const stream=Readable.from(source.trackStream(playlist,start,repair));inputs.push(stream);void pipeline(stream,destination).catch(error=>{if(!closed){reason=error.sourceStatus?'source-http-failed':'source-pipe-failed';diagnostic({event:reason,status:error.sourceStatus});close(failure());}});};
  if(!source.localFile)feed(source.playlist,index,child.stdin);else child.stdin.end();if(audio)feed(audio,audioIndex,child.stdio[3]);
  return {child,output,ready,close,reserve,get repairing(){return repair.pending>0;},get closed(){return closed;}};
+}
+
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+
+// Remux the existing captioned transport stream. No second video encode.
+export async function browserStream(relay,screen){
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'remote-screen-'));
+ const child=spawn(ffmpeg,['-v','error','-f','mpegts','-i','pipe:0','-map','0:v:0','-map','0:a:0?','-c','copy','-bsf:a','aac_adtstoasc','-f','hls','-hls_segment_type','fmp4','-hls_time','3','-hls_list_size','24','-hls_flags','delete_segments+temp_file','index.m3u8'],{cwd:dir,windowsHide:true,stdio:['pipe','ignore','ignore']});
+ let closed=false,failed=false,complete=false,seconds=0;
+ const timer=setInterval(async()=>{
+   try{
+     const list=await fs.readFile(path.join(dir,'index.m3u8'),'utf8');
+     const seq=Number(list.match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/)?.[1]||0);
+     const times=[...list.matchAll(/#EXTINF:([\d.]+)/g)].map(m=>Number(m[1]));
+     if(seq>=base&&seq<=base+previous.length){
+       offset+=previous.slice(0,seq-base).reduce((a,b)=>a+b,0);
+       base=seq;previous=times;seconds=offset+times.reduce((a,b)=>a+b,0);
+     }
+   }catch{}
+ },500);
+ let previous=[],base=0,offset=0;
+ child.on('error',()=>{failed=true;});
+ child.on('close',code=>{clearInterval(timer);complete=true;if(code!==0)failed=true;});
+ async function* pace(){
+   for await(const chunk of relay.output){
+     while(!closed&&!failed&&seconds>(screen.time||0)+24)await wait(300);
+     if(closed||failed)return;
+     yield chunk;
+   }
+ }
+ pipeline(Readable.from(pace()),child.stdin).catch(()=>{failed=true;});
+ function close(){
+   if(closed)return;
+   closed=true;clearInterval(timer);child.kill();relay.close();
+   const clean=()=>fs.rm(dir,{recursive:true,force:true,maxRetries:3}).catch(()=>{});
+   if(complete)void clean();else child.once('close',clean);
+ }
+ async function serve(name,res){
+   const playlist=name==='index.m3u8';
+   if(!playlist&&name!=='init.mp4'&&!/^index\d+\.m4s$/.test(name))return res.writeHead(404).end();
+   for(let i=0;i<150&&!closed&&!res.destroyed;i++){
+     try{
+       let bytes=await fs.readFile(path.join(dir,name));
+       if(playlist){
+         const manifest=bytes.toString();
+         if(!complete&&i<60&&(manifest.match(/#EXTINF/g)||[]).length<2){await wait(100);continue;}
+         bytes=Buffer.from(manifest.replace('#EXTM3U','#EXTM3U\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES'));
+       }
+       res.writeHead(200,{'Content-Type':playlist?'application/vnd.apple.mpegurl':'video/mp4','Content-Length':bytes.length,'Cache-Control':'no-store'});
+       return res.end(bytes);
+     }catch{if(!playlist||complete||failed)break;await wait(100);}
+   }
+   res.writeHead(404).end();
+ }
+ return {close,serve,get failed(){return failed;}};
 }

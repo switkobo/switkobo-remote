@@ -19,15 +19,48 @@ document.addEventListener('keydown',event=>{
 
 const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
 const iosMotion=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-if(iosMotion)document.documentElement.dataset.uiMotion='instant';
+if(iosMotion)document.documentElement.dataset.uiMotion='stable';
+function displayBounds(){
+  const probe=document.createElement('div');
+  probe.className='display-probe';
+  document.body.append(probe);
+  const css=getComputedStyle(probe);
+  const result={top:parseFloat(css.paddingTop),bottom:parseFloat(css.paddingBottom),height:probe.offsetHeight};
+  probe.remove();
+  return result;
+}
+if(navigator.standalone||(iosMotion&&matchMedia('(display-mode: standalone)').matches)){
+  const root=document.documentElement;
+  root.setAttribute('data-ios-home','');
+  // Some Home Screen launches reserve a strip outside the layout viewport
+  // while still reporting a full home-indicator inset. Ignore keyboard and zoom.
+  function syncHomeInset(){
+    const gap=screen.height-innerHeight;
+    const portrait=screen.height>screen.width&&Math.abs(screen.width-innerWidth)<=1;
+    if(portrait&&(gap>80||window.visualViewport?.scale>1.01))return;
+    // With a system status bar the missing height is ABOVE the web view.
+    // Only a view that includes the status area can have the orphan strip below.
+    const bounds=displayBounds();
+    const below=portrait&&bounds.top>0&&gap>0&&Math.abs(bounds.height-innerHeight)<=1;
+    root.style.setProperty('--reserved-bottom',below?gap+'px':'0px');
+  }
+  syncHomeInset();
+  window.addEventListener('pageshow',syncHomeInset);
+  window.addEventListener('resize',syncHomeInset);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncHomeInset();});
+}
 const activeMotion=new WeakMap();
 const motionTokens=Object.freeze({quick:140,content:260,enter:300,exit:170,ease:'cubic-bezier(.22,1,.36,1)',leave:'cubic-bezier(.4,0,1,1)'});
 function animateUI(element,frames,duration=motionTokens.content,options={}){
   if(!element||element===sheet)return null;
+  // Keep iOS hit regions stationary, including while the keyboard resizes the viewport.
+  if(iosMotion&&(sheet.contains(element)||options.id==='view-change')){
+    frames=frames.map(({transform,...frame})=>frame);
+  }
   const previous=activeMotion.get(element),moving=previous?.playState==='running';
   let first=frames[0];if(moving){const style=getComputedStyle(element);first={...first};for(const property of ['opacity','transform'])if(property in first)first[property]=style[property];}
   previous?.cancel();
-  if(iosMotion||motionPreference.matches||document.hidden||!element.animate||!element.isConnected||!element.getClientRects().length)return null;
+  if(motionPreference.matches||document.hidden||!element.animate||!element.isConnected||!element.getClientRects().length)return null;
   const animation=element.animate([first,...frames.slice(1)],{duration,easing:motionTokens.ease,...options});
   activeMotion.set(element,animation);
   const finish=()=>{if(activeMotion.get(element)===animation)activeMotion.delete(element);};
@@ -64,9 +97,10 @@ function screenDepth(key){
 function prepareScreen(element,key){
   preparedScreens.delete(element);
   const previous=element.dataset.motionScreen;
-  if(iosMotion&&element.id==='sheet-body'){settleScreenMotion(element);return;}
+  if(iosMotion&&element.id==='sheet-body')return;
   if(!sheet.open||element.id!=='sheet-body'||!previous||previous===key||element.dataset.tabSwitching||motionPreference.matches||document.hidden)return;
   const surface=sheetContentSurface(),style=getComputedStyle(surface),copy=surface.cloneNode(true);
+  copy.querySelector('.trailer-player,.hero-film')?.remove();
   const bounds=element.getBoundingClientRect(),painted=surface.getBoundingClientRect();
   // IDs must disappear from the inert copy, but ID-based styles should not
   // flash into their browser defaults while the old screen fades away.
@@ -85,7 +119,13 @@ function presentScreen(element,key){
   // the new screen. Nested renderers share one synchronous presentation.
   if(motionBatchDepth){pendingPresentations.set(element,key);return;}
   const previous=element.dataset.motionScreen,prepared=preparedScreens.get(element);preparedScreens.delete(element);element.dataset.motionScreen=key;
-  if(iosMotion&&element.id==='sheet-body'){settleScreenMotion(element);return;}
+  if(iosMotion&&element.id==='sheet-body'){
+    // No outgoing snapshot. Polling the same page must never replay its entrance.
+    if(previous===key)return;
+    settleScreenMotion(element);
+    if(previous&&!immediateSavedTitle(key))fadeIOSPane(sheetContentSurface());
+    return;
+  }
   if(!previous||previous===key||element.dataset.tabSwitching)return;
   window.settleMovieTabs?.();settleContentTransition();activeMotion.get(element)?.cancel();
   if(element.id!=='sheet-body'){animateUI(element,[{opacity:.25},{opacity:1}],motionTokens.content,{id:'content-change'});return;}
@@ -112,9 +152,14 @@ function settleScreenMotion(element){
   const surface=sheetContentSurface();
   for(const target of [element,surface,sheetPanel,$('#sheet-title'),...surface.querySelectorAll('.movie-art img')])activeMotion.get(target)?.cancel();
 }
+function fadeIOSPane(surface){
+  if(!surface||hasTextEntry(surface))return;
+  animateUI(surface,[{opacity:.74},{opacity:1}],180,{id:'pane-fade'});
+}
 window.remoteMotion={
   tokens:motionTokens,
-  disabledOnIOS:iosMotion,
+  stablePanes:iosMotion,
+  fadeIOSPane,
   immediateSavedTitle,
   transaction:motionTransaction,
   prepare:prepareScreen,
@@ -144,7 +189,12 @@ function dismissSheet(){
   settleContentTransition();
   qrScanController?.abort();
   document.activeElement?.blur();
-  if(sheetKind==='cast'){sheet.close();return;}
+  if(sheetKind==='cast'){
+    const fold=window.foldCinema?.();
+    if(!fold){sheet.close();return;}
+    const finish=()=>{if(sheet.open&&sheet.dataset.closing)sheet.close();fold.cancel();};
+    fold.finished.then(finish,finish);return;
+  }
   const animation=animateUI(sheetPanel,[{transform:'none',opacity:1},{transform:'translateY(24px)',opacity:0}],motionTokens.exit,{easing:motionTokens.leave,id:'sheet-exit'});
   if(!animation){sheet.close();return;}
   animation.finished.then(()=>{if(sheet.open&&sheet.dataset.closing)sheet.close();}).catch(()=>{if(sheet.open&&sheet.dataset.closing)sheet.close();});
@@ -166,6 +216,8 @@ function syncBrowserTheme({openingCinema=false,refresh=false}={}){
   const root=document.documentElement;
   const cinema=openingCinema||(sheet.open&&sheet.dataset.kind==='cast');
   if(root.hasAttribute('data-cinema-open')!==cinema)root.toggleAttribute('data-cinema-open',cinema);
+  const services=cinema&&sheet.classList.contains('personal')&&sheet.dataset.cinema==='discover';
+  root.toggleAttribute('data-services-open',services);
   const color=getComputedStyle(root).getPropertyValue('--view-bg').trim();
   const meta=$('meta[name="theme-color"]');
   if(!color||(!refresh&&meta.content===color))return;
@@ -181,7 +233,7 @@ function syncBrowserTheme({openingCinema=false,refresh=false}={}){
     });
   });
 }
-new MutationObserver(()=>syncBrowserTheme()).observe(sheet,{attributes:true,attributeFilter:['open','data-kind']});
+new MutationObserver(()=>syncBrowserTheme()).observe(sheet,{attributes:true,attributeFilter:['open','data-kind','class']});
 window.addEventListener('pageshow',()=>syncBrowserTheme({refresh:true}));
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden)syncBrowserTheme({refresh:true});
@@ -263,7 +315,7 @@ function notify(message,{error=false}={}){
  if(!message){dismissNotice(element,true);return;}
  if(!element.hidden&&!state.closing&&state.message===message&&state.error===error)return;
  clearTimeout(state.timer);state.token++;state.closing=false;activeMotion.get(element)?.cancel();state.message=message;state.error=error;
- if(sheet.open){dismissNotice($('#notice'),true);element.textContent=message;}else $('#notice-text').textContent=message;
+ if(sheet.open){dismissNotice($('#notice'),true);$('#sheet-notice-text').textContent=message;}else $('#notice-text').textContent=message;
  element.hidden=false;const duration=error?(sheet.open?0:noticeTimings.error):noticeTimings.info;state.deadline=duration?Date.now()+duration:0;state.timer=duration?setTimeout(()=>expireNotice(element),duration):null;
 }
 for(const element of [$('#notice'),$('#sheet-notice')]){
@@ -282,13 +334,30 @@ function saveSnapshot(data){
 }
 const reconnectText='Reconnecting…';
 const retryHelp='Retrying automatically. After a restart, the server may take a few minutes.';
-async function request(path,data,controller=new AbortController()){
-  const statusRequest=path==='state'||path==='retry';
+let cinemaViewer=storage.get('cinema-viewer')||'main';
+let destination=null;
+const mediaHints=new Map();
+const playbackClient=storage.get('playback-client')||Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+storage.set('playback-client',playbackClient);
+function playbackHeaders(target=destination){
+  return {'X-Playback-Client':playbackClient,'X-Playback-Screen':target?.id||'tv',...(target?.secret?{'X-Screen-Secret':target.secret}:{})};
+}
+async function request(path,data,controller=new AbortController(),viewer=cinemaViewer,selection){
+  if(path==='cast/start'&&window.screenPayload)data=await screenPayload(data);
+  const target=selection===undefined?destination:selection;
+  const statusRequest=selection===undefined&&(path==='state'||path==='retry');
   const timer=setTimeout(()=>controller.abort(),statusRequest?3000:path.startsWith('catalog/')||path.startsWith('subtitles/')?55000:path.startsWith('youtube/')?35000:path==='launch'?20000:10000);
   try{
-    const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+access,...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store'});
+    const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+access,...playbackHeaders(target),...(viewer==='main'?{}:{'X-Cinema-Profile':viewer}),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store'});
     let result;try{result=await response.json();}catch{throw new Error('The remote server returned an unreadable response.');}
-    if(statusRequest&&polling!==controller)return;
+    if(statusRequest&&(polling!==controller||viewer!==cinemaViewer))return;
+    if(statusRequest&&response.status===409&&target&&result.error?.startsWith('Reopen the receiver')){
+      destination=null;snapshot={...snapshot,cast:{state:'idle'}};
+      $('#send-video').textContent=screenAction();render();
+      notify('Screen disconnected. Choose a screen again.',{error:true});return;
+    }
+    if(selection===undefined&&target!==destination&&result?.cast)throw Error('The selected screen changed.');
+    if(statusRequest&&response.status===409&&viewer!=='main'&&result.error==='Choose a profile on this server.'){cinemaViewer='main';storage.remove('cinema-viewer');}
     if(!response.ok){
       if(response.status===401){helperOnline=false;access='';storage.remove('remote-access');if(sheet.open)sheet.close();render();}
       throw new Error(result.error||'The request could not be completed.');
@@ -315,13 +384,13 @@ async function poll(){
   const controller=polling=new AbortController();
   try{
     let state=await request('state',undefined,controller);
-    if(polling!==controller||!access||inFlight||document.hidden)return;
+    if(!state||polling!==controller||!access||inFlight||document.hidden)return;
     if(retryOnReturn&&state.paired&&state.autoReconnect!==false&&['reconnecting','connecting'].includes(state.state)){
       retryOnReturn=false;
       fastPollUntil=Date.now()+16000;
       state=await request('retry',{},controller);
     }
-    if(polling===controller&&access&&!inFlight)saveSnapshot(state);
+    if(state&&polling===controller&&access&&!inFlight)saveSnapshot(state);
   }catch{
     if(polling!==controller||!access||inFlight)return;
     if(helperOnline){helperOnline=false;render();}
@@ -333,6 +402,12 @@ function resumePolling(){
   if(polling){polling.abort();polling=false;}
   void poll();
 }
+// A finished cast retains historical screen metadata, never a live command target.
+function browserPlayback(){
+ const c=snapshot?.cast;
+ return !!(helperOnline&&c?.screen&&['loading','buffering','playing','paused'].includes(c.state));
+}
+function mediaEnabled(){return destination?browserPlayback():tvEnabled();}
 function tvEnabled(){return helperOnline&&snapshot?.state==='connected';}
 function render(){
   window.refreshPickers?.();
@@ -346,32 +421,45 @@ function render(){
   $('#back-settings').hidden=view!=='settings'||!access;
   $('#page-title').textContent=view==='settings'&&access?'Settings':'TV Remote';
   const profile=snapshot?.profile;
-  $('#welcome').hidden=Boolean(profile);$('#configured').hidden=!profile;
+  const configured=Boolean(profile||destination);
+  $('#welcome').hidden=configured;$('#configured').hidden=!configured;
   const waiting=Boolean(access)&&!helperOnline&&!snapshot;
   $('#welcome h2').textContent=waiting?reconnectText:'Connect your TV';
   $('#welcome p:not(.help)').textContent=waiting?retryHelp:'Control your Samsung or LG webOS TV from this browser.';
   $('#first-connect').hidden=waiting;
+  $('#first-connect').textContent=destination?screenName():'Connect';
+  if(!profile&&!waiting){
+    $('#welcome h2').textContent='Choose a screen';
+    $('#welcome p:not(.help)').textContent='Watch here, on a laptop or on your TV.';
+  }
   $('#first-connect').disabled=!helperOnline;
-  $('#welcome .help').textContent=waiting?'Stay on the same Wi-Fi as your remote server.':'Keep the TV and server on the same network. You’ll approve the first connection on your TV.';
-  if(profile){$('#tv-name').textContent=profile.name;$('#settings-tv-name').textContent=profile.name;}
-  else{$('#settings-tv-name').textContent='Connect a TV';}
+  $('#welcome .help').textContent=waiting?'Stay on the same Wi-Fi as your remote server.':'Keep your devices on the same Wi-Fi.';
+  if(configured)$('#tv-name').textContent=destination?.name||profile?.name||'TV';
+  $('#settings-tv-name').textContent=profile?.name||'Connect a TV';
   const connected=tvEnabled(),connecting=helperOnline&&snapshot?.state==='connecting',retrying=helperOnline&&snapshot?.state==='reconnecting';
-  const connectionText=!helperOnline?reconnectText:connected?'Connected on your network':connecting?(snapshot?.paired?'Reconnecting…':'Waiting for TV permission'):retrying?'Waiting for TV':snapshot?.state==='failed'?'Connection needs attention':'Not connected';
+  const target=destination?.name;
+  const screenStatus=browserPlayback()?({playing:'Playing',paused:'Paused',loading:'Opening video…',buffering:'Buffering…'})[snapshot.cast.state]:'Ready for Cinema';
+  const tvStatus=!helperOnline?reconnectText:connected?'Connected on your network':connecting?(snapshot?.paired?'Reconnecting…':'Waiting for TV permission'):retrying?'Waiting for TV':snapshot?.state==='failed'?'Connection needs attention':'Not connected';
+  const connectionText=target&&helperOnline?screenStatus:tvStatus;
   if($('#connection-label').textContent!==connectionText){$('#connection-label').textContent=connectionText;animateUI($('.connection'),[{opacity:.35},{opacity:1}],180);}
-  $('#status-icon').src='/icons/'+(connected?'wifi':'wifi-off')+'.svg';
+  $('#status-icon').src='/icons/'+((target?helperOnline:connected)?'wifi':'wifi-off')+'.svg';
   $('#connection-message').hidden=connected;
   $('#connection-message').textContent=!helperOnline?retryHelp:snapshot?.message||'';
-  $('#wake').hidden=connected||connecting||!profile?.mac;
+  $('#wake').hidden=connected||!profile?.mac;
   $('#wake').disabled=!helperOnline||$('#wake').dataset.busy==='true';
-  $('#power').disabled=!helperOnline||!profile||$('#power').dataset.busy==='true';
+  $('#power').disabled=!!destination||!helperOnline||!profile||$('#power').dataset.busy==='true';
   $('#power').setAttribute('aria-label',connected?'Turn off TV':'Wake TV');
   $('#power').title=connected?'Turn off TV':'Send a wake request';
-  $$('.requires-tv').forEach(el=>el.disabled=!connected||el.dataset.busy==='true');
-
+  for(const el of $$('.requires-tv')){
+    const enabled=el.matches('.volume-rocker,.mute,#touchpad,#dpad')?mediaEnabled():connected&&!destination;
+    el.disabled=!enabled||el.dataset.busy==='true';
+  }
+  if($('#saved-tv'))$('#saved-tv small').textContent=connected?(destination?'Select TV':'Connected · open remote'):'Saved TV · tap to reconnect';
+  if($('#pairing-wake'))$('#pairing-wake').hidden=connected||!profile?.mac;
   if(sheetKind==='shortcuts'&&sheet.open)renderApps();
   updatePairing();
   renderQuickApps();
-  $('#settings-connection').textContent=$('#connection-label').textContent;
+  $('#settings-connection').textContent=tvStatus;
   $('#auto-reconnect').checked=snapshot?.autoReconnect!==false;
   $('#auto-reconnect').disabled=!helperOnline||$('#auto-reconnect').dataset.busy==='true';
   $('#settings-connect').textContent=connecting?'Cancel connection':retrying?'Try now':'Connect to TV';
@@ -382,8 +470,10 @@ function render(){
   if($('#disconnect'))$('#disconnect').disabled=!helperOnline||!['connecting','connected','reconnecting'].includes(snapshot?.state)||$('#disconnect').dataset.busy==='true';
   $('#dpad').hidden=mode!=='buttons';$('#touchpad').hidden=mode!=='touchpad';
   $('.segmented').dataset.mode=mode;
+  updateMediaHints();
+  $('#more').disabled=!!destination&&!browserPlayback();
   $('#mode-buttons').setAttribute('aria-pressed',String(mode==='buttons'));$('#mode-touchpad').setAttribute('aria-pressed',String(mode==='touchpad'));
-  if(!tvEnabled()||view!=='remote'||mode!=='buttons'||sheet.open)window.stopRemoteStick?.();
+  if(!mediaEnabled()||view!=='remote'||mode!=='buttons'||sheet.open)window.stopRemoteStick?.();
 }
 function showView(next,{animate=true}={}){const changed=view!==next;activeMotion.get($('#settings-screen'))?.cancel();activeMotion.get($('.controls'))?.cancel();view=next;render();window.scrollTo(0,0);if(next==='remote'&&snapshot?.profile)$('#header-settings').focus({preventScroll:true});else{$('#page-title').tabIndex=-1;$('#page-title').focus({preventScroll:true});}if(changed&&animate)animateUI(next==='settings'?$('#settings-screen'):$('.controls'),[{opacity:0,transform:'translateX('+(next==='settings'?28:-28)+'px)'},{opacity:1,transform:'none'}],motionTokens.content,{id:'view-change'});}
 function openSheet(kind,title,html){
@@ -400,8 +490,9 @@ function formValue(){const form=$('#sheet-body form');return form?JSON.stringify
 let discardContinuation=null;
 function requestClose(continuation=null){
   discardContinuation=typeof continuation==='function'?continuation:null;
+  if(sheetKind==='cast'&&typeof viewerBusy!=='undefined'&&viewerBusy){notify('Saving profile changes…');return;}
   if($('#sheet-body [data-busy="true"]')){notify('Wait for the current action to finish.');return;}
-  if((['tv','shortcuts'].includes(sheetKind)&&originalForm!==formValue())||window.subtitleDraftDirty?.(Boolean(discardContinuation))){$('#discard-prompt').hidden=false;$('#keep-editing').focus();return;}
+  if(window.profileDirty?.()||(['tv','shortcuts'].includes(sheetKind)&&originalForm!==formValue())||window.subtitleDraftDirty?.(Boolean(discardContinuation))){$('#discard-prompt').hidden=false;$('#keep-editing').focus();return;}
   if(discardContinuation){const next=discardContinuation;discardContinuation=null;next();}else dismissSheet();
 }
 sheet.addEventListener('cancel',event=>{event.preventDefault();requestClose();});
@@ -410,6 +501,7 @@ $('#close-sheet').onclick=requestClose;
 $('#keep-editing').onclick=()=>{discardContinuation=null;$('#discard-prompt').hidden=true;($('#subtitle-delay')||$('#sheet-body input:not([type="file"])')||$('#subtitle-apply'))?.focus();};
 $('#discard-edits').onclick=()=>{const next=discardContinuation;discardContinuation=null;if(next)next();else dismissSheet();};
 $('#dismiss-notice').onclick=()=>dismissNotice($('#notice'));
+$('#dismiss-sheet-notice').onclick=()=>dismissNotice($('#sheet-notice'));
 $('#settings-button').onclick=()=>showView('settings');
 $('#header-settings').onclick=()=>showView('settings');
 $('#back-settings').onclick=leaveSettings;
@@ -558,26 +650,34 @@ function tvChoice(p,description,id){
 function editTV(){
   if(sheet.open)return;
   connectionFlow=null;
-  openSheet('connection','Choose your TV','');
+  openSheet('connection','Connect','');
   showTVPicker();
 }
 function showTVPicker(){
   connectionFlow=null;
   const p=snapshot?.profile;
-  connectionContent('Choose your TV',
-    '<p class="sheet-intro">Turn your Samsung or LG webOS TV on and connect it to the same Wi-Fi as your phone and PC.</p>'+
+  connectionContent('Connect',
+    '<div id="other-screens"></div><p role="status" id="screen-error"></p>'+
     (p?'<div class="saved-device">'+tvChoice(p,tvEnabled()?'Connected · open remote':'Saved TV · tap to reconnect','saved-tv')+
     '<button class="text-action" id="edit-tv-details">Edit saved TV details</button></div>':'')+
     '<div id="discovery-results" class="device-results" aria-live="polite"></div>'+
     '<button id="search-tvs" class="'+(p?'':'primary ')+'wide">Find TVs on my network</button>'+
     '<button id="manual-tv" class="text-action wide">Enter an address manually</button>');
+  addScreens();
   if(p){
-    $('#saved-tv').onclick=()=>prepareTV(p);
+    $('#saved-tv').onclick=async()=>{
+      try{
+        if(tvEnabled())return await selectScreen(null);
+        if(destination)await selectScreen(null,false);
+        if(snapshot.paired)return await connectSelected(p,$('#saved-tv'));
+        prepareTV(p);
+      }catch(err){screenError(err);}
+    };
     $('#edit-tv-details').onclick=manualTV;
   }
   $('#search-tvs').onclick=findTVs;
   $('#manual-tv').onclick=()=>manualTV(false);
-  if(!p)void findTVs();
+  if(!p&&!destination)void findTVs();
 }
 async function findTVs(){
   const version=++discoveryVersion,button=$('#search-tvs'),results=$('#discovery-results');
@@ -623,6 +723,10 @@ function showPairing(){
     '<div class="pairing-status" role="status"><h3 id="pairing-title"></h3><p id="pairing-copy"></p></div>'+
     '<p id="pairing-help" class="help"></p><button id="pairing-primary" class="primary wide"></button>'+
     '<button id="pairing-choose" class="text-action wide">Choose another TV</button>','connection',3);
+  const wake=document.createElement('button');
+  wake.type='button';wake.id='pairing-wake';wake.className='text-action wide';wake.textContent='Wake TV';
+  wake.onclick=async()=>{if(await action('wake',{},wake))notify('Wake request sent. Waiting for the TV.');};
+  $('#pairing-choose').before(wake);
   $('#pairing-choose').onclick=showTVPicker;
   updatePairing();
 }
@@ -633,9 +737,11 @@ function updatePairing(){
   $('#pairing-copy').textContent=connected?connectionFlow.profile.name:!helperOnline?retryHelp:waiting?(snapshot?.paired?'Using your saved pairing. This may take a moment.':'Select Allow for TV Remote if the permission message appears.'):connectionFlow.cancelled?'Connect again whenever you’re ready.':snapshot?.message||'Turn your TV on and try again.';
   $('#pairing-help').textContent=connected?'Your connection is saved for next time.':waiting&&!snapshot?.paired?'Using a USB keyboard? Use the arrow keys to select Allow, then press Enter.':'';
   const button=$('#pairing-primary');
-  button.textContent=connected?'Open remote':waiting?'Cancel connection':'Try again';
+  button.textContent=connected?(destination?'Select TV':'Open remote'):waiting?'Cancel connection':'Try again';
   button.disabled=!helperOnline||button.dataset.busy==='true';
-  button.onclick=connected?()=>{sheet.close();showView('remote');}:waiting?()=>{connectionFlow.cancelled=true;return action('disconnect',{},button);}:()=>{connectionFlow.cancelled=false;return action('connect',{},button);};
+  button.onclick=connected?async()=>{
+    try{await selectScreen(null);showView('remote');}catch(err){notify(err.message,{error:true});}
+  }:waiting?()=>{connectionFlow.cancelled=true;return action('disconnect',{},button);}:()=>{connectionFlow.cancelled=false;return action('connect',{},button);};
   $('#pairing-choose').hidden=waiting;
 }
 function manualTV(saved=true){
@@ -664,22 +770,36 @@ function showWake(){
     openSheet('wake','Set up TV wake','<p class="sheet-intro">Save your TV’s MAC address to send wake requests. You can find it in the TV’s network information while the TV is on.</p><button id="wake-details" class="primary wide">Edit TV details</button>');
     $('#wake-details').onclick=()=>manualTV(true);return;
   }
-  confirmSheet('wake','Wake your TV?','Send a wake request if your TV is in standby. Power On with Mobile must be enabled in the TV’s Network → Expert Settings. The TV must remain plugged in.','Send wake request',button=>action('wake',{},button),'Wake request sent. Waiting for the TV to connect. If it stays off, check Power On with Mobile on the TV.');
+  confirmSheet('wake','Wake your TV?','Send a wake request if your TV is in standby. Power On with Mobile must be enabled in the TV’s Network → Expert Settings. The TV must remain plugged in.','Send wake request',async button=>{const sent=await action('wake',{},button);if(sent&&destination)await selectScreen(null,false);return sent;},'Wake request sent. Waiting for the TV to connect. If it stays off, check Power On with Mobile on the TV.');
 }
 $('#power').onclick=()=>{
   if(!tvEnabled()){showWake();return;}
   confirmSheet('power','Turn off the TV?','After it disconnects, this same power button can send a wake request.','Turn off TV',button=>action('key',{key:'KEY_POWEROFF',confirm:true},button),'Power-off request sent.');
 };
-function sendKey(key,button=null){return action('key',{key:'KEY_'+key},button);}
+async function sendKey(key,button=null){
+  if(browserPlayback()){
+    const cast=snapshot.cast;
+    const volume={UP:'VOLUP',DOWN:'VOLDOWN',VOLUP:'VOLUP',VOLDOWN:'VOLDOWN',MUTE:'MUTE'}[key];
+    if(volume)return action('screen/volume',{id:cast.id,key:volume},button);
+    if(['LEFT','RIGHT','FF','REWIND'].includes(key)){
+      const delta=key==='LEFT'||key==='REWIND'?-10:10;
+      return castCommand({action:'seek',position:Math.max(0,Math.min(cast.duration,cast.position+delta))});
+    }
+    if(['ENTER','PLAY','PAUSE','STOP'].includes(key))return castCommand({action:key==='ENTER'?(cast.state==='paused'?'play':'pause'):key.toLowerCase()});
+    return false;
+  }
+  if(destination)return false;
+  return action('key',{key:'KEY_'+key},button);
+}
 document.addEventListener('click',event=>{const button=event.target.closest('.key');if(button?.dataset.key&&!button.disabled&&!button.closest('fieldset:disabled'))sendKey(button.dataset.key,button);});
 function changeMode(next){if(mode===next)return;mode=next;storage.set('remote-mode',mode);render();animateUI(mode==='buttons'?$('#dpad'):$('#touchpad'),[{opacity:.55},{opacity:1}],motionTokens.content);}
 $('#mode-buttons').onclick=()=>changeMode('buttons');
 $('#mode-touchpad').onclick=()=>changeMode('touchpad');
 let gesture=null;
-$('#touchpad').addEventListener('pointerdown',event=>{if(!tvEnabled()||!event.isPrimary)return;gesture={x:event.clientX,y:event.clientY,id:event.pointerId};event.currentTarget.setPointerCapture(event.pointerId);});
+$('#touchpad').addEventListener('pointerdown',event=>{if(!mediaEnabled()||!event.isPrimary)return;gesture={x:event.clientX,y:event.clientY,id:event.pointerId};event.currentTarget.setPointerCapture(event.pointerId);});
 $('#touchpad').addEventListener('pointercancel',()=>gesture=null);
 $('#touchpad').addEventListener('pointerup',event=>{if(!gesture||gesture.id!==event.pointerId)return;const x=event.clientX-gesture.x,y=event.clientY-gesture.y;gesture=null;tapFeedback();sendKey(Math.max(Math.abs(x),Math.abs(y))<18?'ENTER':Math.abs(x)>Math.abs(y)?(x>0?'RIGHT':'LEFT'):(y>0?'DOWN':'UP'));});
-$('#touchpad').addEventListener('click',event=>{if(event.detail===0&&tvEnabled())sendKey('ENTER');});
+$('#touchpad').addEventListener('click',event=>{if(event.detail===0&&mediaEnabled())sendKey('ENTER');});
 const remoteKeys=new Map([
   ['ArrowUp','UP'],['ArrowDown','DOWN'],['ArrowLeft','LEFT'],['ArrowRight','RIGHT'],
   ['Enter','ENTER'],['Backspace','RETURN'],['Home','HOME'],
@@ -715,7 +835,7 @@ $('#keyboard-shortcuts').onclick=()=>{
 };
 document.addEventListener('keydown',event=>{
   if(!keyboardControls||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||
-    (event.shiftKey&&event.key!=='+')||document.hidden||sheet.open||view!=='remote'||!tvEnabled())return;
+    (event.shiftKey&&event.key!=='+')||document.hidden||sheet.open||view!=='remote'||!mediaEnabled())return;
   const target=event.target;
   if(target.isContentEditable||target.closest?.('input,textarea,select,[role="textbox"],[role="slider"],[role="listbox"],[role="combobox"],[role="spinbutton"]'))return;
   if(event.key==='Enter'&&target.closest?.('button,a[href],summary,[role="button"],[role="link"]'))return;
@@ -729,8 +849,32 @@ document.addEventListener('keydown',event=>{
   tapFeedback();
   void sendKey(key).finally(()=>{keyboardRequests--;});
 });
+// Preserve the original TV labels when returning from a browser session.
+function updateMediaHints(){
+  const browser=!!destination;
+  const pad=$('#touchpad');
+  if(pad.dataset.controls===(browser?'player':'tv'))return;
+  pad.dataset.controls=browser?'player':'tv';
+  const hint=(selector,value,attr='aria-label')=>{
+    const el=$(selector);
+    if(!mediaHints.has(el))mediaHints.set(el,attr?el.getAttribute(attr):el.textContent);
+    const text=browser?value:mediaHints.get(el);
+    if(attr)el.setAttribute(attr,text);else el.textContent=text;
+  };
+  hint('#touchpad','Swipe left or right to seek, up or down for volume. Tap to play or pause.');
+  hint('#touchpad strong','Swipe to seek',null);
+  hint('#touchpad span','Tap to play or pause',null);
+  hint('#stick-help','Left and right skip 10 seconds. Up and down change volume. OK plays or pauses.',null);
+  hint('#dpad .stick-caption','Playback',null);
+  for(const [key,label] of Object.entries({UP:'Volume up',DOWN:'Volume down',LEFT:'Rewind 10 seconds',RIGHT:'Forward 10 seconds',ENTER:'Play or pause'}))
+    hint('#dpad [data-key='+key+']',label);
+}
 function moreControls(){
   const key=(label,value)=>'<button class="key" data-key="'+value+'">'+label+'</button>';
+  if(browserPlayback()){
+    openSheet('more','Playback','<div class="row two">'+key('Play','PLAY')+key('Pause','PAUSE')+'</div><div class="row three more-group">'+key('Rewind','REWIND')+key('Stop','STOP')+key('Fast forward','FF')+'</div>');
+    return;
+  }
   openSheet('more','More controls','<fieldset class="requires-tv"><div class="digits">'+[1,2,3,4,5,6,7,8,9].map(n=>key(n,n)).join('')+key('Guide','GUIDE')+key(0,0)+key('Info','INFO')+'</div><section class="sheet-section" aria-label="Playback"><div class="row two">'+key('Play','PLAY')+key('Pause','PAUSE')+'</div><div class="row three more-group">'+key('Rewind','REWIND')+key('Stop','STOP')+key('Fast forward','FF')+'</div></section><section class="sheet-section" aria-label="Channels"><div class="row two">'+key('Channel down','CHDOWN')+key('Channel up','CHUP')+'</div></section><section class="sheet-section" aria-label="Color buttons"><div class="row four">'+['Red','Green','Yellow','Blue'].map(color=>key(color,color.toUpperCase())).join('')+'</div></section></fieldset>');
 }
 $('#more').onclick=moreControls;
@@ -796,7 +940,7 @@ function shortcutOverview(){
 }
 function shortcutEditor(){
   connectionContent('Add a shortcut',
-    '<button id="back-shortcuts" class="text-action shortcut-back"><img src="/icons/arrow-left.svg" alt="">Back to shortcuts</button>'+
+    '<button id="back-shortcuts" class="text-action shortcut-back"><img src="/icons/cinema-chevron-left.svg" alt="">Back to shortcuts</button>'+
     '<form id="shortcut-form"><p class="sheet-intro">For apps with a known TV app ID. This adds a remote button; it doesn’t install an app.</p>'+
     '<label for="app-name">App name</label><input id="app-name" name="name" required maxlength="60" placeholder="Name on your remote">'+
     '<label for="app-id">TV app ID</label><input id="app-id" name="appID" required maxlength="160" autocapitalize="none" spellcheck="false" placeholder="TV app ID">'+
@@ -850,7 +994,7 @@ function renderQuickApps(){
     container.dataset.signature=signature;
     container.innerHTML=apps.map(app=>'<button class="quick-launch requires-tv" data-app="'+esc(app.appID)+'" aria-label="'+esc(app.name)+'" title="'+esc(app.name)+'">'+(app.brand?'<img class="brand-logo brand-'+app.brand+'" src="/brands/'+app.brand+'.svg" alt="">':esc(app.name))+'</button>').join('');
   }
-  container.querySelectorAll('.quick-launch').forEach(button=>button.disabled=!tvEnabled()||button.dataset.busy==='true');
+  container.querySelectorAll('.quick-launch').forEach(button=>button.disabled=!!destination||!tvEnabled()||button.dataset.busy==='true');
 }
 $('#quick-apps').onclick=event=>{
   const button=event.target.closest('.quick-launch');if(!button||button.disabled)return;
@@ -917,6 +1061,7 @@ function syncSheetViewport(){
   const {height,top,width}=readSheetViewport();sheetViewportGeometry={height,top,width};
   sheet.style.setProperty('--sheet-height',height+'px');
   sheet.style.setProperty('--sheet-top',top+'px');
+  if(sheetKind==='about')updateDisplayCheck();
   window.positionOpenPicker?.();
 }
 function scheduleSheetViewport(){
@@ -942,4 +1087,24 @@ function syncSheetFocus(event){
 sheet.addEventListener('focusin',syncSheetFocus);
 syncSheetViewport();
 
-$('#about-remote').onclick=()=>openSheet('about','About TV Remote','<div class="metadata-credit"><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer" aria-label="The Movie Database, opens in a new tab"><img src="/brands/tmdb.svg" alt="TMDB"></a><p>Movie artwork and audience scores come from The Movie Database.</p><p class="help">This product uses the TMDB API but is not endorsed or certified by TMDB.</p><a class="keyboard-check-link" href="/keyboard-check.html">Check iPhone keyboard</a></div>');
+// Local measurements only. The two marks show the edges of the actual dialog
+// in a screenshot, even when iOS reports identical viewport sizes for two layouts.
+sheet.addEventListener('toggle',event=>{if(event.target.id==='display-check')updateDisplayCheck();},true);
+function updateDisplayCheck(){
+  const output=sheet.querySelector('#display-check output');
+  if(!output||!output.parentElement.open)return;
+  const bounds=displayBounds(),vv=window.visualViewport;
+  const px=n=>Math.round(n);
+  output.textContent=[
+    document.documentElement.hasAttribute('data-ios-home')?'Home Screen':'Browser',
+    'Screen '+screen.width+' × '+screen.height,
+    'Window '+innerWidth+' × '+innerHeight,
+    'Visible height '+px(vv?.height??innerHeight)+' at '+px(vv?.offsetTop??0),
+    'CSS height '+bounds.height+' · Sheet '+px(sheet.getBoundingClientRect().height),
+    'Safe area '+bounds.top+' top, '+bounds.bottom+' bottom',
+    'Bottom adjustment '+(document.documentElement.style.getPropertyValue('--reserved-bottom')||'0px'),
+    'Build '+$('meta[name="app-build"]').content
+  ].join('\n');
+}
+
+$('#about-remote').onclick=()=>openSheet('about','About TV Remote','<div class="metadata-credit"><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer" aria-label="The Movie Database, opens in a new tab"><img src="/brands/tmdb.svg" alt="TMDB"></a><p>Title details, artwork and ratings come from The Movie Database.</p><p>Streaming availability is provided by <a href="https://www.justwatch.com/" target="_blank" rel="noopener noreferrer">JustWatch</a>.</p><p class="help">This product uses the TMDB API but is not endorsed or certified by TMDB.</p><a class="keyboard-check-link" href="/keyboard-check.html">Check iPhone keyboard</a><details id="display-check"><summary>Check screen edges</summary><p class="help">The gold lines mark the top and bottom of the app. These measurements stay on this device.</p><output></output></details></div>');

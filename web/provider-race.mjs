@@ -41,6 +41,7 @@ export function routes(m,catalog,sharedBrowser){
   const path=id+(tv?'/'+season+'/'+episode:'');
   const query=tv?'?s='+season+'&e='+episode:'';
   return {
+    bikiniflix:()=> 'https://bikiniflix.xyz/watch/'+type+'/'+id+(tv?'?season='+season+'&episode='+episode:''),
     ...(type==='movie'?{
       dulo:()=> 'https://dulo.foo/watch/movie/'+id,
       fourmovie:()=> 'https://4movie.in/movie/'+id
@@ -55,11 +56,20 @@ export function routes(m,catalog,sharedBrowser){
 }
 
 // Keep manual starts and in-player switching independent of Auto eligibility.
-const automaticProviders=new Set(['shuttletv','movy','cinejoy']);
+// Keep one ranking per running helper. Only observed outcomes change it.
+export function automaticOrder(media,speeds=new Map(),previous){
+ const names=media.type==='movie'?['bikiniflix','movy','shuttletv']:['shuttletv','movy','bikiniflix'];
+ const cost=name=>(speeds.get(name)??40000)-(name===previous?2000:0);
+ return names.sort((a,b)=>cost(a)-cost(b));
+}
+function penalize(owner,name){
+ const scores=owner.speeds;
+ scores.set(name,Math.min(150000,Math.max(65000,(scores.get(name)??40000)+30000)));
+}
 
 // One guarded Chromium process per cast, with separate cookies and pages.
 // No candidate can control the receiver until CastManager adopts it.
-// A preview owns one browser until Play hands it to the normal three-way race.
+// A preview owns one browser until Play hands it to the server race.
 // The key includes season and episode. Quality, resume position and subtitles
 // are supplied only at handoff, never guessed from a stale preview.
 export class PlayerPreview{
@@ -78,7 +88,8 @@ export class PlayerPreview{
    return playbackBrowser(this.egress.proxy);
   })();
   this.launch.catch(()=>this.close());
-  this.job=this.source.open(routes(media).shuttletv(),{
+  this.name=automaticOrder(media,owner.speeds)[0];
+  this.job=this.source.open(routes(media)[this.name](),{
    signal:this.controller.signal,sharedBrowser:()=>this.launch,preview:this
   });
   this.job.catch(()=>this.close());
@@ -132,12 +143,35 @@ export class ProviderRace {
   schedule(){
     clearTimeout(this.grace);
     if(this.closed||this.active||this.winner)return;
-    const candidates=[...this.pending];
-    const ready=candidates.find(c=>c.grant);
+    const rank=c=>c.source?.sourcePrint==='digital'?0:c.source?.sourcePrint==='camera'?2:1;
+    const candidates=[...this.pending].sort((a,b)=>rank(a)-rank(b));
+    const prefer4K=this.owner.preferredCeiling===2160&&this.owner.data.qualityMode==='auto';
+    const best=candidates.find(c=>c.grant);
+    if(best&&rank(best)===2&&candidates.some(c=>!c.grant)){
+      this.printDeadline??=Date.now()+5000;
+      const left=this.printDeadline-Date.now();
+      if(left>0){this.grace=setTimeout(()=>this.schedule(),left);return;}
+    }
+    const uhd=prefer4K&&candidates.find(c=>c.grant&&rank(c)===rank(best)&&c.source.renditions?.has(2160));
+    const ready=uhd||candidates.find(c=>c.grant);
     if(!ready)return;
     const first=candidates[0];
-    const wait=(first.previous?6500:1200)-(Date.now()-this.started);
-    if(first!==ready&&wait>0){
+    // Prefer a recent provider only when it is close to ready. Keep it as
+    // a backup if a different player already has a validated playlist.
+    const gap=(this.owner.speeds?.get(ready.name)??40000)-(this.owner.speeds?.get(first.name)??40000);
+    if(first!==ready&&gap>8000&&rank(ready)!==0){
+      this.rankDeadline??=Date.now()+Math.min(1600,Math.round(gap/20));
+      const left=this.rankDeadline-Date.now();
+      if(left>0){this.grace=setTimeout(()=>this.schedule(),left);return;}
+    }
+    const wait=(first.previous?1200:350)-(Date.now()-this.started);
+    // Allow one short discovery window, without buffering a second movie.
+    if(prefer4K&&!uhd&&candidates.some(c=>!c.grant)){
+      this.uhdDeadline??=Date.now()+3000;
+      const remaining=this.uhdDeadline-Date.now();
+      if(remaining>0){this.grace=setTimeout(()=>this.schedule(),remaining);return;}
+    }
+    if(!prefer4K&&first!==ready&&wait>0){
       this.grace=setTimeout(()=>this.schedule(),wait);
       return;
     }
@@ -169,9 +203,9 @@ export class ProviderRace {
       this.headStart=new Promise(resolve=>{
         const timer=setTimeout(()=>{
           // Give a healthy stream priority, never a stalled player.
-          if(this.results.shuttletv?.state==='buffering')setTimeout(resolve,1700);
+          if(this.results[this.preview.name]?.state==='buffering')setTimeout(resolve,1700);
           else resolve();
-        },1500);
+        },250);
         this.preview.job.then(()=>{clearTimeout(timer);resolve();},()=>{clearTimeout(timer);resolve();});
       });
     }
@@ -191,14 +225,15 @@ export class ProviderRace {
       if(stats.state==='opening'&&!signal.aborted)arm(Math.max(1000,Math.max(discoveryBudget,62000)-(Date.now()-this.started)));
     };
     const open=async()=>{
-      if(this.preview&&!c.preview)await this.givePreviewHeadStart(signal);
+      if(this.preview&&!c.preview&&owner.preferredCeiling!==2160)await this.givePreviewHeadStart(signal);
       const url=await c.route(signal);
       signal.throwIfAborted();
       c.media=watchMedia(this.media,url);
       if(c.media?.key!==this.media.key||c.media.provider!==name)throw Error('Wrong title');
       const startSource=options=>c.preview?c.preview.play(options):source.open(url,options);
       await startSource({
-        quality:this.quality,position:owner.resume?.position||0,signal,
+        tryDirect:owner.player?.acceptsDirect===true,
+        captionLabel:owner.startCaptionLabel,autoCeiling:owner.preferredCeiling,dataSaver:owner.data.qualityMode==='saver',quality:this.quality,position:owner.resume?.position||0,signal,
         allowFallback:this.quality===720&&owner.data.qualityMode==='auto',
         onFallback:height=>{
           if(signal.aborted)return;
@@ -227,7 +262,7 @@ export class ProviderRace {
       return c;
     }catch(error){
       stats.state=this.closed||this.winner?'cancelled':signal.aborted?'timeout':'unavailable';
-      if(['timeout','unavailable'].includes(stats.state))owner.speeds.set(name,90000);
+      if(['timeout','unavailable'].includes(stats.state))penalize(owner,name);
       this.drop(c);
       throw error;
     }finally{clearTimeout(timer);}
@@ -242,12 +277,14 @@ export class ProviderRace {
   }
   async run(){
     const owner=this.owner;
-    const previous=[...(owner.library?.entries?.values()||[])].filter(e=>e.media?.id===this.media.id&&e.media.type===this.media.type&&automaticProviders.has(e.media.provider)).sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.media.provider;
-    const ordered=Object.entries(routes(this.media,owner.catalog,()=>this.browser()))
-      .filter(([name])=>automaticProviders.has(name))
-      .sort(([a],[b])=>Number(b===previous)-Number(a===previous)||(owner.speeds.get(a)??30000)-(owner.speeds.get(b)??30000));
+    const eligible=automaticOrder(this.media);
+    const previous=[...((owner.sessionLibrary||owner.library)?.entries?.values()||[])].filter(e=>e.media?.id===this.media.id&&e.media.type===this.media.type&&eligible.includes(e.media.provider)).sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.media.provider;
+    const pages=routes(this.media,owner.catalog,()=>this.browser());
+    const ordered=automaticOrder(this.media,owner.speeds,previous).map(name=>[name,pages[name]]);
+
+
     for(const [name,route] of ordered){
-      const preview=name==='shuttletv'?this.preview:null;
+      const preview=name===this.preview?.name?this.preview:null;
       const c={name,route,preview,previous:name===previous,controller:new AbortController(),trace:new PlaybackTrace(),source:preview?.source||owner.sourceFactory()};
       owner.meter?.attach(c.source,name);
       this.pending.add(c);
@@ -255,7 +292,7 @@ export class ProviderRace {
     }
     let best;
     try{best=await Promise.any([...this.pending].map(c=>c.job));}
-    catch{throw new RemoteError('None of the three automatic servers could play this title. Try another quality or choose a server manually.');}
+    catch{throw new RemoteError('None of the automatic servers could play this title. Try another quality or choose a server manually.');}
     if(this.closed)return;
     this.winner=best;
     // At equal readiness prefer a backup with an actual lower rendition.
@@ -272,23 +309,33 @@ export class ProviderRace {
   }
   adopt(c){
     const owner=this.owner;
-    this.winner=c;
+    this.winner=c;this.recorded=false;this.markedFailed=false;
     this.results[c.name].state='selected';
     owner.data.fellBack=Boolean(c.source.fellBack);owner.source=c.source;owner.meter?.select(c.source);owner.watch=c.media;owner.trace=c.trace;
     owner.data.message='Preparing video…';
   }
+  recordStart(){
+    if(this.recorded||!this.winner)return;
+    this.recorded=true;
+    const w=this.winner,s=this.owner.speeds,stats=this.results[w.name];
+    const sample=this.owner.meter?.sample(w.source);
+    const ms=(Date.now()-this.started)+Math.min(45000,(stats.retries||0)*5000)+
+      (sample?.stalled?30000:sample?.measured?Math.round(12000/Math.max(.5,sample.mbps)):0);
+    s.set(w.name,Math.round((s.get(w.name)??ms)*.6+ms*.4));
+  }
   confirm(){
     if(this.confirmed)return;
     this.confirmed=true;
-    const w=this.winner,s=this.owner.speeds,stats=this.results[w.name];
-    const sample=this.owner.meter?.sample(w.source);
-    const ms=stats.readyMs+Math.min(45000,(stats.retries||0)*5000)+
-      (sample?.stalled?30000:sample?.measured?Math.round(12000/Math.max(.5,sample.mbps)):0);
-    s.set(w.name,Math.round((s.get(w.name)??ms)*.6+ms*.4));
     if(this.backup)this.drop(this.backup);
     this.backup=null;
   }
+  markFailed(){
+    if(!this.winner||this.markedFailed||this.confirmed)return;
+    this.markedFailed=true;
+    penalize(this.owner,this.winner.name);
+  }
   async replace(duration){
+    this.markFailed();
     const next=this.backup;
     this.backup=null;
     if(!next||!this.pending.has(next))return false;

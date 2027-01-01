@@ -27,10 +27,13 @@ export function parseMaster(text,base,quality=480){
   else if(pending&&line&&!line.startsWith('#')){const height=Number(pending.RESOLUTION?.split('x')[1])||0;variants.push({...pending,height,url:mediaAddress(line,base)});pending=null;}
  }
  if(!variants.length||variants.length>100)throw new RemoteError('The video playlist has no usable quality.');
- const supported=variants.filter(v=>!v.CODECS||v.CODECS.split(',').some(c=>/^avc[13]\./i.test(c.trim())));
+ // The relay can remux 4K HEVC Main/Main 10 into MPEG-TS without transcoding.
+ const supported=variants.filter(v=>!v.CODECS||v.CODECS.split(',').some(c=>
+   /^avc[13]\./i.test(c.trim())||v.height===2160&&/^(?:hvc1|hev1)\.[12]\./i.test(c.trim())));
  if(!supported.length)throw new RemoteError('This video uses an unsupported codec.');
  supported.sort((a,b)=>a.height-b.height||Number(a.BANDWIDTH||0)-Number(b.BANDWIDTH||0));
- const video=supported.filter(v=>!v.height||v.height<=quality).at(-1)||supported[0];
+ const lowest=supported.find(v=>v.height)||supported[0];
+ const video=quality==='saver'||quality===lowest.height?lowest:supported.filter(v=>!v.height||v.height<=quality).at(-1)||supported[0];
  const audio=media.filter(m=>m.TYPE==='AUDIO'&&m['GROUP-ID']===video.AUDIO&&m.URI);
  const english=audio.filter(m=>/^(?:en|eng)(?:-|$)/i.test(m.LANGUAGE||'')||(!m.LANGUAGE&&/^English\b/i.test(m.NAME||'')));
  const regular=english.filter(m=>!/describes-video/i.test(m.CHARACTERISTICS||'')&&!/commentary|audio description/i.test(m.NAME||''));

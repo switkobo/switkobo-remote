@@ -6,6 +6,7 @@ test('searching another source keeps the typed title and discards stale results'
  await page.getByLabel('Title',{exact:true}).fill('Breaking Bad');await page.locator('#movie-search-submit').click();await expect(page.locator('#movie-result-tv-1396')).toBeVisible();
  const searched=page.waitForRequest(r=>r.url().endsWith('/api/catalog/search')&&r.postDataJSON().source==='aether');await choose(page,'Search in','aether');expect((await searched).postDataJSON()).toMatchObject({query:'Breaking Bad',source:'aether',type:'all'});
  await expect(page.locator('#movie-search-status')).toContainText('Aether');await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Breaking Bad');await page.locator('#movie-result-tv-1396').click();await expect(page.locator('#movie-provider')).toHaveValue('auto');
+ await expect(page.locator('#movie-provider option[value=bikiniflix]')).toHaveText('BikiniFlix');
  await expect(page.locator('#movie-provider option:is([value=dulo],[value=fourmovie])')).toHaveCount(0);
 });
 test('selecting a season and episode sends that episode to the chosen source without earlier TV commands',async({page,request})=>{
@@ -31,5 +32,5 @@ test('episode controls and the play action stay reachable at narrow phone sizes'
 });
 
 test('an older running helper explains the pending update instead of offering unsupported search filters',async({page})=>{
- await page.locator('#cinema-remote').click();await page.route('**/api/state',async route=>{const response=await route.fetch(),data=await response.json();delete data.catalog;await route.fulfill({json:data});});await expect.poll(()=>page.evaluate(()=>snapshot.catalog)).toBeUndefined();await page.locator('#play-on-tv').click();await expect(page.locator('#catalog-source-picker')).toBeDisabled();await expect(page.locator('#catalog-type-picker')).toBeDisabled();await expect(page.locator('#catalog-upgrade-help')).toContainText('after watching');await expect(page.locator('#catalog-source')).toHaveValue('cinejoy');
+ await page.locator('#close-sheet').click();await page.route('**/api/state',async route=>{const response=await route.fetch(),data=await response.json();delete data.catalog;await route.fulfill({json:data});});await expect.poll(()=>page.evaluate(()=>snapshot.catalog)).toBeUndefined();await page.locator('#play-on-tv').click();await expect(page.locator('#catalog-source-picker')).toBeDisabled();await expect(page.locator('#catalog-type-picker')).toBeDisabled();await expect(page.locator('#catalog-upgrade-help')).toContainText('after watching');await expect(page.locator('#catalog-source')).toHaveValue('cinejoy');
 });

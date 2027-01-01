@@ -16,14 +16,14 @@ function setup(t,open,manual=false,url=input.url,library=null){
  t.after(()=>cast.close());
  return {cast,calls,closed,loaded};
 }
-test('only the three automatic servers race the same episode and only the first ready stream reaches the TV',async t=>{
+test('only the supported automatic servers race the same episode and only the first ready stream reaches the TV',async t=>{
  const {cast,calls,closed,loaded}=setup(t,async(url,o)=>{
    assert.equal(o.quality,720);
    if(!url.includes('shuttletv'))await new Promise(()=>{});
  });
  await cast.job;
- assert.deepEqual(calls.sort(),['https://cinejoy.pk/watch/tv/249522/3/1','https://shuttletv.pk/watch/249522?s=3&e=1','https://www.movy.sc/tv/249522/3/1']);
- assert.deepEqual(Object.keys(cast.snapshot().servers).sort(),['cinejoy','movy','shuttletv']);
+ assert.deepEqual(calls.sort(),['https://bikiniflix.xyz/watch/tv/249522?season=3&episode=1','https://shuttletv.pk/watch/249522?s=3&e=1','https://www.movy.sc/tv/249522/3/1']);
+ assert.deepEqual(Object.keys(cast.snapshot().servers).sort(),['bikiniflix','movy','shuttletv']);
  assert.equal(cast.watch.key,'tv:249522:3:1');assert.deepEqual(loaded,['shuttletv']);
  assert.equal(closed.size,1);cast.race.confirm();assert.equal(closed.size,2);
 });
@@ -35,14 +35,14 @@ test('cancel during discovery closes every candidate',async t=>{
 test('exhaustion tries each provider once',async t=>{
  const {cast,calls,closed}=setup(t,()=>{throw Error('unavailable')});
  await cast.job;
- assert.equal(new Set(calls).size,3);assert.equal(closed.size,3);assert.match(cast.snapshot().message,/three automatic servers/);
+ assert.equal(new Set(calls).size,3);assert.equal(closed.size,3);assert.match(cast.snapshot().message,/automatic servers/);
 });
 test('manual-only providers remain selectable and never join Auto from history',async t=>{
- for(const url of ['https://aether.st/media/tmdb-tv-249522-beast-games/123/555','https://cinelite.st/watch/249522/3/1','https://sweetfox.st/#title/tv/249522?s=3&e=1']){
+ for(const url of [input.url,'https://aether.st/media/tmdb-tv-249522-beast-games/123/555','https://cinelite.st/watch/249522/3/1','https://sweetfox.st/#title/tv/249522?s=3&e=1']){
   const manual=setup(t,()=>{},true,url);await manual.cast.job;
   assert.deepEqual(manual.calls,[url]);assert.equal(manual.cast.snapshot().automatic,false);
   const automatic=setup(t,()=>{},false,url);await automatic.cast.job;
-  assert.deepEqual(Object.keys(automatic.cast.snapshot().servers).sort(),['cinejoy','movy','shuttletv']);
+  assert.deepEqual(Object.keys(automatic.cast.snapshot().servers).sort(),['bikiniflix','movy','shuttletv']);
  }
 });
 test('manual choice uses one source',async t=>{
@@ -128,4 +128,46 @@ test('Auto advances past a failed primary without downloading from a third serve
    if(downloads.length===1)throw Error('failed');
  });
  await cast.job;assert.equal(downloads.length,2);assert.equal(cast.data.state,'buffering');
+});
+
+test('Auto 4K prefers a discovered UHD variant but releases an HD fallback',async t=>{
+ const {ProviderRace}=await import('../provider-race.mjs');
+ const abort=new AbortController();t.after(()=>abort.abort());
+ const race=new ProviderRace({abort,preferredCeiling:2160,data:{qualityMode:'auto'}},{},720);
+ const selected=[];
+ const hd={source:{renditions:new Map([[1080,{}]])},grant:()=>selected.push('HD')};
+ const uhd={source:{renditions:new Map([[2160,{}]])}};
+ race.pending.add(hd);race.pending.add(uhd);
+ race.schedule();assert.deepEqual(selected,[]);
+ uhd.grant=()=>selected.push('4K');race.schedule();assert.deepEqual(selected,['4K']);
+ race.active=null;delete uhd.grant;race.uhdDeadline=Date.now()-1;
+ race.schedule();assert.deepEqual(selected,['4K','HD']);race.pending.clear();
+});
+
+test('movie Auto races BikiniFlix, Movy and ShuttleTV and never uses Cinejoy for recovery',async t=>{
+ const {routes,automaticOrder}=await import('../provider-race.mjs');
+ const {watchMedia}=await import('../watch-library.mjs');
+ const media={type:'movie',id:'157336',title:'Interstellar',source:'tmdb'};
+ const url=routes(media).bikiniflix();
+ assert.equal(url,'https://bikiniflix.xyz/watch/movie/157336');
+ assert.equal(watchMedia(media,url).provider,'bikiniflix');
+ assert.throws(()=>watchMedia(media,url+'?redirect=1'));
+ assert.throws(()=>watchMedia(media,url+'1'));
+ const calls=[];
+ const cast=new CastManager({store:{data:{profile:{address:'tv'}}},adapter:()=> 'local',playerFactory:()=>({}),sourceFactory:()=>({
+  subtitles:[],playlist:{duration:10144},title:media.title,close:async()=>{},
+  async open(page,options){calls.push(page);await options.acquireBuffer();}
+ })});
+ t.after(()=>cast.close());
+ cast.loadAt=async()=>{cast.data.state='buffering';};
+ cast.start({media,url,quality:'auto'});await cast.job;
+ assert.deepEqual(Object.keys(cast.snapshot().servers).sort(),['bikiniflix','movy','shuttletv']);
+ assert.equal(cast.watch.provider,'bikiniflix');
+ assert.ok(cast.fallbackRoutes().every(u=>!u.includes('cinejoy')));
+ cast.race.started=Date.now()-13000;
+ cast.race.recordStart();
+ assert.ok(cast.speeds.get('bikiniflix')<15000);
+ assert.ok(await cast.race.replace(10144));
+ assert.notEqual(automaticOrder(media,cast.speeds,'bikiniflix')[0],'bikiniflix');
+ assert.deepEqual(automaticOrder(media,new Map([['movy',10000],['shuttletv',50000]])),['movy','bikiniflix','shuttletv']);
 });

@@ -63,3 +63,23 @@ export class ManifestReads {
     return next.job;
   }
 }
+
+// A player can change servers without navigating. A cached master whose
+// children failed must not win every pass while the player tries alternatives.
+export class PlaylistBackoff {
+  constructor(){this.failures=new Map();}
+  fail(url,now=Date.now()){
+    const attempts=(this.failures.get(url)?.attempts||0)+1;
+    this.failures.set(url,{attempts,until:now+Math.min(30000,1500*2**(attempts-1))});
+    if(this.failures.size>64)this.failures.delete(this.failures.keys().next().value);
+  }
+  available(candidates,now=Date.now()){
+    const fresh=[],retry=[];
+    for(const item of candidates){
+      const record=this.failures.get(item.url);
+      if(!record)fresh.push(item);
+      else if(record.until<=now)retry.push(item);
+    }
+    return fresh.length?fresh:retry;
+  }
+}

@@ -55,7 +55,7 @@ export class CatalogCache {
   async poster(url,fetchPoster){
     const file=path.join(this.dir,createHash('sha256').update(url).digest('hex')+'.poster');
     try{
-      const {image}=read(file,700000);
+      const {image}=read(file,2100000);
       if(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image))return {image};
     }catch{}
     const result=await fetchPoster(url);

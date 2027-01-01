@@ -9,7 +9,14 @@ import {isIPv4} from 'node:net';
 process.chdir(fileURLToPath(new URL('../',import.meta.url)));
 const read=file=>fs.readFileSync(file,'utf8');
 const action=process.env.SSH_ORIGINAL_COMMAND;
-const allowed=['status','logs','start','stop','restart','backup','qr','deploy','rollback'];
+if(action==='pixel-control'){
+  try{
+    const {servePixel}=await import('./pixel-control.mjs');
+    await servePixel(process.stdin,process.stdout);
+  }catch{process.exit(1);}
+  process.exit(0);
+}
+const allowed=['wireless','status','logs','start','stop','restart','backup','qr','deploy','rollback'];
 if(!allowed.includes(action))process.exit(64);
 if(['start','stop','restart','deploy','rollback'].includes(action)&&process.argv[2]!=='locked'){
   // Close the lock descriptor before spawning the persistent server.
@@ -90,11 +97,15 @@ async function start(){
   throw Error('The remote did not become ready.');
 }
 async function run(){
+  if(action==='wireless'){
+    const {wirelessPort}=await import('./wireless.mjs');
+    return {port:await wirelessPort(process.env.SSH_CONNECTION?.trim().split(/\s+/)[2])};
+  }
   if(action==='deploy'||action==='rollback'){
     const upload=action==='deploy'?await receive():null;
     const result=await publish(upload,{start,stop,verify:v=>verifyLive(v,api,server),before:async()=>{
       const state=await api('state');
-      if(['loading','buffering','playing','paused'].includes(state.cast?.state)||state.cast?.busy)throw Error('Stop video playback before deploying.');
+      if(state.playbackActive||['loading','buffering','playing','paused'].includes(state.cast?.state)||state.cast?.busy)throw Error('Stop video playback before deploying.');
     }});
     return {...await status(),result};
   }

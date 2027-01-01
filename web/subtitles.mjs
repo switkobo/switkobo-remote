@@ -8,7 +8,7 @@ import {subtitleEnvironment} from './subtitle-environment.mjs';
 export const subtitleLanguages={en:'English',fr:'French',es:'Spanish',pt:'Portuguese',ar:'Arabic',hi:'Hindi',de:'German',it:'Italian',ru:'Russian',ja:'Japanese',ko:'Korean',zh:'Chinese',yo:'Yoruba'};
 const clean=(value,max=140)=>String(value||'').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,max);
 const validKey=key=>typeof key==='string'&&(!key||/^[\x21-\x7e]{8,512}$/.test(key));
-const mediaKey=key=>typeof key==='string'&&/^(?:movie:\d{1,10}|tv:\d{1,10}:\d{1,3}:\d{1,4}|session:[a-zA-Z0-9-]{1,60})$/.test(key);
+const mediaKey=key=>typeof key==='string'&&/^(?:[a-f0-9-]{36}:)?(?:movie:\d{1,10}|tv:\d{1,10}:\d{1,3}:\d{1,4}|session:[a-zA-Z0-9-]{1,60})$/.test(key);
 export function subtitleDelay(value){if(typeof value!=='number'||!Number.isFinite(value)||Math.abs(value)>120)throw new RemoteError('Choose a subtitle adjustment between −120 and 120 seconds.');return Math.round(value*1000)/1000;}
 export function normalizeSubtitle(text){
  if(typeof text!=='string'||Buffer.byteLength(text)>2000000)throw new RemoteError('Choose an SRT or VTT file smaller than 2 MB.');

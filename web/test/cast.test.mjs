@@ -30,6 +30,21 @@ function fixture(t,{opening}={}){
  t.after(()=>cast.close());return {cast,store,source,player,get loaded(){return loaded;},get closed(){return closed;},actions,setState(s,p=0){transport=s;time=p;}};
 }
 
+test('Data Saver selects the lowest available height and disables upgrades',async t=>{
+ const f=fixture(t),c=f.cast;
+ Object.assign(f.source,{quality:720,qualities:[1080,720],open:async(url,opts)=>{assert.equal(opts.dataSaver,true);}});
+ c.start({url:'https://movy.sx/movie/1',quality:'saver'});await c.job;
+ assert.equal(c.data.quality,720);assert.equal(c.data.qualityMode,'saver');assert.equal(c.data.adaptive,false);
+ f.setState('PLAYING',12);await c.refresh();
+ f.source.qualities=[720,480,360];f.source.prepareQuality=async height=>({...f.source,quality:height});
+ await c.control({id:c.data.id,action:'quality',quality:'saver'});await c.job;
+ assert.equal(c.data.quality,360);assert.equal(c.data.qualityMode,'saver');assert.equal(c.data.adaptive,false);
+});
+test('Data Saver prefers the smallest compatible stream even below 360p',async()=>{
+ const {parseMaster}=await import('../cast-playlist.mjs');
+ const text=['#EXTM3U','#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360','360.m3u8','#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=426x240','240.m3u8'].join('\n');
+ assert.equal(parseMaster(text,'https://example.org/test.m3u8','saver').video.height,240);
+});
 test('quality changes warm a separate rendition, retain captions and pause state, and subsequent seeks use it',async t=>{
  const f=fixture(t),c=f.cast;f.source.quality=720;f.source.qualities=[480,720];let release,prepared,relaySources=[];
  f.source.prepareQuality=async(height,position)=>{prepared={height,position};await new Promise(r=>release=r);return {...f.source,quality:height,playlist:{...f.source.playlist,segments:Array.from({length:30},(_,i)=>({start:i*4,duration:4,url:'https://source.example/low/'+i}))}};};
@@ -129,7 +144,7 @@ test('invalid quality is rejected and an exhausted subtitle track does not creat
 
 test('browser source quality selection uses the requested height rather than the menu locator',async()=>{
  const {chooseMovieQuality}=await import('../cast-source.mjs');
- for(const height of [480,720,1080]){const clicked=[];const page={getByRole(role,{name}){assert.equal(role,'button');return {async click(){clicked.push(name);}};}};await chooseMovieQuality(page,height);assert.ok(clicked[0].test('Quality1080p'));assert.ok(clicked[1].test(height+'pHD'));assert.equal(clicked[1].test('Quality'),false);assert.equal(clicked.length,2);}
+ for(const height of [480,720,1080,2160]){const clicked=[];const page={getByRole(role,{name}){assert.equal(role,'button');return {first:()=>({isVisible:async()=>false}),async click(){clicked.push(name);}};}};await chooseMovieQuality(page,height);assert.ok(clicked[0].test('Quality1080p'));assert.ok(clicked[1].test(height+'pHD'));assert.equal(clicked[1].test('Quality'),false);assert.equal(clicked.length,2);}
 });
 
 
@@ -263,7 +278,7 @@ test('resuming validates media and buffers the target rather than downloading th
 });
 
 test('quality selection recognizes both source rendition URL layouts without matching other resolutions',async()=>{
- const {renditionMatches}=await import('../cast-source.mjs');for(const url of ['https://source.example/s720p/index.m3u8?token=private','https://source.example/movie/720p/index.m3u8','https://source.example/s720p.m3u8'])assert.equal(renditionMatches(url,720),true);assert.equal(renditionMatches('https://source.example/s720p2/index.m3u8',720),false);assert.equal(renditionMatches('https://source.example/1080p/index.m3u8',720),false);assert.equal(renditionMatches('https://source.example/2160p/index.m3u8',2160),false);
+ const {renditionMatches}=await import('../cast-source.mjs');for(const url of ['https://source.example/s720p/index.m3u8?token=private','https://source.example/movie/720p/index.m3u8','https://source.example/s720p.m3u8'])assert.equal(renditionMatches(url,720),true);assert.equal(renditionMatches('https://source.example/s720p2/index.m3u8',720),false);assert.equal(renditionMatches('https://source.example/1080p/index.m3u8',720),false);assert.equal(renditionMatches('https://source.example/2160p/index.m3u8',2160),true);assert.equal(renditionMatches('https://source.example/4K/index.m3u8',2160),true);assert.equal(renditionMatches('https://source.example/s2160p/index.m3u8',1080),false);
 });
 
 test('background subtitle discovery preserves imported IDs and discards late results after cancellation',async()=>{
@@ -406,6 +421,7 @@ test('a late pause at the final automatic handoff never sends Stop or Play',asyn
 });
 test('Auto steps up one level after sustained playback and holds off on another upgrade',async t=>{
  const f=adaptiveFixture(t),c=f.cast;await c.job;
+ c.data.autoCeiling=1080;
  f.source.qualities=[360,480,720,900,1080];
  f.source.pressure=()=>({slow:false,ahead:22});
  c.connections.add({res:{destroy(){}},relay:{close(){}}});
@@ -419,7 +435,7 @@ test('Auto steps up one level after sustained playback and holds off on another 
 });
 test('Auto abandons a slow higher rendition and a pause resets the stability window',async t=>{
  const f=adaptiveFixture(t),c=f.cast;await c.job;
- f.source.qualities=[720,1080];f.source.pressure=()=>({slow:false,ahead:22});
+ c.data.autoCeiling=1080;f.source.qualities=[720,1080];f.source.pressure=()=>({slow:false,ahead:22});
  f.source.prepareQuality=async()=>({...f.source,quality:1080,initialRatio:1});
  const uri=c.uri;c.connections.add({res:{destroy(){}},relay:{close(){}}});
  f.setState('PLAYING',1);await c.refresh();f.setState('PAUSED_PLAYBACK',12);await c.refresh();
@@ -555,11 +571,11 @@ test('a backup must match runtime, manual quality and episode and retain subtitl
      pressure:()=>({slow:false,ahead:30}),open:async url=>{page=url;}};
    c.sourceFactory=()=>backup;c.data.subtitle='0';c.hold.started-=7000;
    await c.refresh();await new Promise(resolve=>setImmediate(resolve));await c.refresh();
-   assert.equal(page,'https://cinejoy.pk/watch/tv/249522/3/1');
+   assert.equal(page,'https://shuttletv.pk/watch/249522?s=3&e=1');
    assert.equal(f.loaded,accepted?2:1);assert.equal(c.source,accepted?backup:f.source);
    if(accepted){
      assert.equal(c.data.subtitle,'0');assert.equal(c.watch.key,'tv:249522:3:1');
-     assert.equal(c.watch.provider,'cinejoy');assert.equal(c.offset,30);
+     assert.equal(c.watch.provider,'shuttletv');assert.equal(c.offset,30);
      assert.equal(backup.subtitles[0].label,'English');
    }
  }
@@ -617,4 +633,25 @@ test('sustained trouble at twelve seconds pauses then refills on the original co
  assert.equal(c.snapshot().refill.ahead,12);assert.deepEqual(f.actions,['Pause']);
  ahead=19;await c.refresh();assert.equal(c.data.state,'paused');
  ahead=21;await c.refresh();assert.equal(c.uri,uri);assert.deepEqual(f.actions,['Pause','Play']);
+});
+
+test('Auto 4K starts safely and follows compatible levels across server changes',async t=>{
+ const {cast,source}=fixture(t);
+ const levels=heights=>new Map(heights.map(h=>[h,{}]));
+ Object.assign(source,{quality:720,qualities:[720,1080],renditions:levels([720,1080]),open:async(_,options)=>assert.equal(options.quality,720)});
+ cast.start({url:'https://movy.sx/movie/1',quality:'auto2160'});await cast.job;
+ assert.equal(cast.data.qualityMode,'auto');
+ assert.equal(cast.data.autoCeiling,1080);
+ assert.equal(cast.data.adaptive,true);
+ cast.configureAuto({renditions:levels([720,1080,2160])});
+ assert.equal(cast.data.autoCeiling,2160);
+ cast.configureAuto({renditions:levels([720])});
+ assert.equal(cast.data.autoCeiling,720);assert.equal(cast.data.adaptive,false);
+});
+test('standard Auto never upgrades past 720p on the alternate playback path',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ f.source.qualities=[720,1080,2160];f.source.pressure=()=>({slow:false,ahead:22});
+ c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ f.setState('PLAYING',1);await c.refresh();f.setState('PLAYING',48);await c.refresh();
+ assert.equal(f.prepared.length,0);
 });

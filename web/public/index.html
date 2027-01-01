@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#121212">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="TV Remote">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="application-name" content="TV Remote">
-<meta name="app-build" content="763bf2254bde">
+<meta name="app-build" content="85afb84c5506">
 <title>TV Remote</title>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="apple-touch-icon" sizes="180x180" href="/app-icons/tv-remote-apple-180.png">
@@ -20,11 +20,15 @@
 <script src="/app.js" defer></script>
 <script src="/stick.js" type="module"></script>
 <script src="/volume.js" type="module"></script>
+<link rel="stylesheet" href="/screens.css">
+<script src="/receiver.js" defer></script>
+<script src="/screens.js" defer></script>
 <script src="/cast.js" defer></script>
 <script src="/movies.js" defer></script>
 <script src="/library.js" defer></script>
 <script src="/usage.js" defer></script>
 <script src="/subtitles.js" defer></script>
+<script src="/trailer.js" defer></script>
 <script src="/cinema.js" defer></script>
 <script src="/youtube.js" defer></script>
 <script src="/pwa.js" defer></script>
@@ -33,7 +37,7 @@
 </head>
 <body>
 <main class="shell">
-<header class="topbar"><button id="back-settings" class="icon-button" aria-label="Back to remote" hidden><img src="/icons/arrow-left.svg" alt=""></button><h1 id="page-title">TV Remote</h1><button id="settings-button" class="icon-button" aria-label="Remote settings"><img src="/icons/settings.svg" alt=""></button></header>
+<header class="topbar"><button id="back-settings" class="icon-button" aria-label="Back to remote" hidden><img src="/icons/cinema-chevron-left.svg" alt=""></button><h1 id="page-title">TV Remote</h1><button id="settings-button" class="icon-button" aria-label="Remote settings"><img src="/icons/settings.svg" alt=""></button></header>
 <div id="notice" class="notice" role="status" hidden><p id="notice-text"></p><button id="dismiss-notice" class="icon-button" aria-label="Dismiss message"><img src="/icons/x.svg" alt=""></button></div>
 <section id="access-screen" hidden>
   <div class="connect-main">
@@ -51,17 +55,8 @@
   <p class="connect-footnote">Same home Wi-Fi. Keep your PC awake.</p>
 </section>
 <section id="remote-screen" hidden>
-  <div id="welcome" class="welcome" hidden><img class="welcome-icon" src="/icon.svg" alt=""><h2>Connect your TV</h2><p>Control your Samsung or LG webOS TV from this browser, through your Windows PC.</p><button id="first-connect" class="primary wide">Connect a TV</button><p class="help">Keep your PC and TV on the same network. You’ll approve the first connection on your TV.</p></div>
+  <div id="welcome" class="welcome" hidden><img class="welcome-icon" src="/icon.svg" alt=""><h2>Connect your TV</h2><p>Control your Samsung or LG webOS TV from this browser, through your Windows PC.</p><button id="first-connect" class="primary wide">Connect a TV</button><p class="help">Keep your PC and TV on the same network. Youâ€™ll approve the first connection on your TV.</p></div>
   <div id="configured" hidden>
-    <nav class="experience" aria-label="Main views">
-      <span aria-current="page">Remote</span>
-      <button id="play-on-tv">
-       <svg class="view-icon" aria-hidden="true" viewBox="0 0 24 24">
-        <path d="M3 10h18v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM3 10l-.55-2.55a2 2 0 0 1 1.54-2.37L18.2 2.1a1.5 1.5 0 0 1 1.78 1.16l.65 3.04L3 10ZM7 4.45l3.2 3.99m3-5.29 3.2 3.99"/>
-        <path fill="currentColor" stroke="none" d="M10 13.25a.6.6 0 0 1 .9-.52l4.04 2.25a.6.6 0 0 1 0 1.04l-4.04 2.25a.6.6 0 0 1-.9-.52z"/>
-       </svg>Cinema
-      </button>
-    </nav>
     <div class="device-header">
       <button id="power" class="icon-button power" aria-label="Turn off TV" disabled><img src="/icons/power.svg" alt=""></button>
       <div class="device-copy"><button id="edit-tv" class="device-name"><span id="tv-name">Samsung Q65B</span><img src="/icons/chevron-down.svg" alt=""></button><p class="connection"><img id="status-icon" src="/icons/wifi-off.svg" alt=""><span id="connection-label">Not connected</span></p></div>
@@ -76,7 +71,15 @@
           <button class="key" data-key="GUIDE">Guide</button>
         </fieldset>
         <div id="quick-apps" class="quick-apps" aria-label="App shortcuts"></div>
-        <button id="remote-playing" hidden class="cast-entry"><img src="/icons/cinema-cast.svg" alt=""><span><strong id="cast-entry-title">Play on TV</strong><small id="cast-entry-status">Find a movie to watch</small></span><img src="/icons/cinema-chevron-right.svg" alt=""></button>
+        <div class="cinema-launch">
+          <button id="play-on-tv" class="cast-entry">
+           <svg class="view-icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 10h18v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM3 10l-.55-2.55a2 2 0 0 1 1.54-2.37L18.2 2.1a1.5 1.5 0 0 1 1.78 1.16l.65 3.04L3 10ZM7 4.45l3.2 3.99m3-5.29 3.2 3.99"/>
+            <path fill="currentColor" stroke="none" d="M10 13.25a.6.6 0 0 1 .9-.52l4.04 2.25a.6.6 0 0 1 0 1.04l-4.04 2.25a.6.6 0 0 1-.9-.52z"/>
+           </svg><span class="cinema-entry-copy"><strong>Cinema</strong><small id="cinema-entry-note" hidden></small></span><span id="cinema-entry-art" hidden></span><img src="/icons/chevron-right.svg" alt="">
+          </button>
+          <button id="remote-playing" hidden class="cast-entry"><img src="/icons/cinema-cast.svg" alt=""><span><strong id="cast-entry-title">Play on TV</strong><small id="cast-entry-status">Find a movie to watch</small></span><img src="/icons/cinema-chevron-right.svg" alt=""></button>
+        </div>
       </div>
       <div class="controls">
         <div class="primary-navigation">
@@ -139,21 +142,16 @@
   <div class="sheet-top">
    <button class="cinema-head" id="cinema-back" aria-label="Go back" hidden><img src="/icons/cinema-chevron-left.svg" alt=""></button>
    <h2 id="sheet-title" tabindex="-1"></h2>
-   <button class="cinema-head" id="cinema-remote" aria-label="Remote" aria-describedby="cinema-status">
-    <span id="cinema-status" role="status">
-     <svg class="view-icon" aria-hidden="true" viewBox="0 0 24 24">
-      <g transform="rotate(30 12 12)">
-       <rect x="6.5" y="1.5" width="11" height="21" rx="4"/>
-       <circle cx="12" cy="7.5" r="2.6"/>
-       <path d="M10 13.5h.15m3.7 0H14M10 17.5h4"/>
-      </g>
-     </svg>
-     <span class="sr-only"></span>
-    </span>Remote
-   </button>
+   <button class="cinema-head" id="cinema-find" aria-label="Search titles" hidden><img src="/icons/cinema-search.svg" alt=""></button>
+   <button class="cinema-head" id="viewer-picker" hidden></button>
+   <div id="cinema-drag-tip" hidden>
+    <span class="touch-point" aria-hidden="true"></span>
+    <span class="pull-label" role="status"><img src="/icons/cinema-chevron-down.svg" alt="">Pull down for remote</span>
+   </div>
+   <span id="cinema-status" class="sr-only" role="status"></span>
    <button id="close-sheet" class="icon-button" aria-label="Close sheet"><img src="/icons/x.svg" alt=""></button></div>
   <div id="discard-prompt" class="notice" hidden><p>Discard your unsaved changes?</p><button id="keep-editing">Keep editing</button><button id="discard-edits" class="danger">Discard</button></div>
-  <p id="sheet-notice" class="sheet-notice" role="status" hidden></p>
+  <div id="sheet-notice" class="sheet-notice" hidden><span id="sheet-notice-text" role="status"></span><button type="button" id="dismiss-sheet-notice" class="icon-button" aria-label="Dismiss message"><img src="/icons/x.svg" alt=""></button></div>
 
   <div id="sheet-body"></div>
   <div id="cinema-mini" hidden>
@@ -163,7 +161,7 @@
   </div>
   <div id="movie-library-nav" hidden></div>
   <footer id="subtitle-action-footer" class="subtitle-action-footer" hidden></footer>
-  <footer id="movie-browse-footer" class="catalog-search-footer"><div id="file-confirm" hidden><strong></strong><small>MP4 or MOV up to 2 GB. Keep this screen open while sending to the remote server.</small><button id="send-video" class="primary wide" type="button">Play on TV</button></div><p id="transfer-note" role="status" hidden></p><input id="device-file" type="file" accept="video/mp4,video/quicktime,.mov,.mp4,.m4v" hidden><button id="choose-video" type="button"><img src="/icons/cinema-upload.svg" alt=""><span>Choose video</span></button><button id="catalog-paste" type="button">Use a video link</button><small>Data via TMDB</small></footer>
+  <footer id="movie-browse-footer" class="catalog-search-footer"><div id="file-confirm" hidden><strong></strong><small>MP4 or MOV up to 2 GB. Keep this screen open while sending to the remote server.</small><button id="send-video" class="primary wide" type="button">Play on TV</button></div><p id="transfer-note" role="status" hidden></p><input id="device-file" type="file" accept="video/mp4,video/quicktime,.mov,.mp4,.m4v" hidden><button id="choose-video" type="button"><img src="/icons/cinema-upload.svg" alt=""><span>Choose video</span></button></footer>
  </div>
 </dialog>
 <noscript>This remote needs JavaScript to communicate with the helper on your PC.</noscript>

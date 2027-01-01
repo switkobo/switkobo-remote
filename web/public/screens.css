@@ -1,0 +1,29 @@
+@font-face{font-family:Screen;src:url(/fonts/manrope.woff2)}
+#other-screens{display:grid;gap:8px;margin-bottom:12px}
+#other-screens .device-choice{min-height:64px}
+#other-screens .device-choice span{gap:2px}
+#screen-error:empty{display:none}
+#pair-form strong{display:block;overflow-wrap:anywhere;margin:8px 0 24px;color:var(--text)}
+#pair-form input{width:100%;margin:8px 0 16px;letter-spacing:.1em}
+#pair-form .text-action{margin-top:10px}
+#welcome-cinema{width:100%;margin-top:12px}
+#receiver,body[data-receiver]{box-sizing:border-box;background:#101013;color:#faf8f6;font:600 16px/1.5 Screen,system-ui,sans-serif;color-scheme:dark}
+#receiver button{font:inherit;border:0;padding:10px 16px;min-height:46px;border-radius:15px;color:inherit;background:#252529;box-shadow:none;cursor:pointer}
+#receiver section button{background:#ffe4c5;color:#191510}
+#receiver p{color:#c4c3ca;margin:6px 0 16px}
+body[data-receiver]{margin:0}
+#receiver{position:fixed;inset:0;margin:0;max-width:none;max-height:none;width:100%;height:100%;background:radial-gradient(ellipse at 50% 110%,#482a1b,transparent 60%),#101014;border:0;padding:0;border-radius:0;overflow:hidden}
+#receiver.showing{background:black}
+#receiver video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#receiver section{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;text-align:center;padding:24px;background:#0002}
+#receiver [hidden],#receiver:not(.showing) video{display:none}
+#receiver section img{filter:brightness(0) invert(1);width:42px;margin-bottom:16px}
+#receiver h1{margin:0;font-size:clamp(26px,4vw,46px);letter-spacing:-.04em}
+#receiver p{font-size:clamp(16px,2vw,20px);max-width:42ch}
+#receiver strong{font-size:clamp(46px,10vw,104px);color:#ffdab2;letter-spacing:.09em;font-variant-numeric:tabular-nums}
+#receiver .screen-tools{position:absolute;bottom:0;left:0;right:0;display:flex;align-items:center;padding:60px 16px max(16px,env(safe-area-inset-bottom));background:linear-gradient(transparent,#000c);gap:8px;opacity:0;pointer-events:none}
+#receiver .screen-tools span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#receiver.showing:is(.awake,:has(:focus-visible)) .screen-tools{opacity:1;pointer-events:auto}
+#receiver button:focus-visible{outline:2px solid #ffb66d}
+@media(prefers-reduced-motion:no-preference){#receiver .screen-tools{transition:opacity .2s}}
+@media(max-width:560px){#receiver .screen-tools span{display:none}#receiver .screen-tools{justify-content:space-between}#receiver .screen-tools button{padding:9px;font-size:14px}}

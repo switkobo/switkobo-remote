@@ -2,7 +2,7 @@ import {stickVector,createStickRepeater} from './stick-controller.js';
 
 function installStick(){
  const pad=document.querySelector('#dpad'),cap=pad?.querySelector('.select');if(!pad||!cap)return;
- const enabled=()=>tvEnabled()&&view==='remote'&&mode==='buttons'&&!sheet.open&&!document.hidden;
+ const enabled=()=>mediaEnabled()&&view==='remote'&&mode==='buttons'&&!sheet.open&&!document.hidden;
  let contact=null;
  function reset(){
   const old=contact;contact=null;repeater.end();delete pad.dataset.stickActive;delete pad.dataset.direction;

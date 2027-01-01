@@ -58,3 +58,10 @@ test('ShuttleTV opens its player with the exact movie or episode while history r
  }
  assert.throws(()=>playbackPage('https://shuttletv.pk/watch/42?s=3&e=3&redirect=x'));
 });
+
+test('BikiniFlix retains a specific episode and rejects incomplete or ambiguous links',()=>{
+ const path='https://bikiniflix.xyz/watch/tv/1396';
+ const saved=watchMedia({source:'tmdb'},path+'?season=2&episode=3');
+ assert.equal(saved.key,'tv:1396:2:3');assert.equal(saved.provider,'bikiniflix');
+ for(const suffix of ['','?season=2','?season=2&episode=0','?season=2&episode=3&episode=4'])assert.throws(()=>movieURL(path+suffix));
+});

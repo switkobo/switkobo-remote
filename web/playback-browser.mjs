@@ -23,7 +23,65 @@ export function launchOptions(proxy,platform=process.platform,prefix=process.env
   return options;
 }
 
-export async function playbackBrowser(proxy){
+// On Termux each extra Chromium launch consumes several Android child-process
+// slots. Share the executable, but keep contexts and their guarded proxies private.
+export function browserPool(launch){
+  let current;
+  return async proxy=>{
+    const entry=current??={pending:launch(),users:0};
+    entry.users++;
+    let browser;
+    try{browser=await entry.pending;}
+    catch(error){if(current===entry)current=null;throw error;}
+    if(!entry.watching){
+      entry.watching=true;
+      browser.once('disconnected',()=>{if(current===entry)current=null;});
+    }
+    if(!browser.isConnected()){
+      if(current===entry)current=null;
+      throw new RemoteError('Playback browser disconnected. Try again.',503);
+    }
+    const contexts=new Set();
+    let closed=false;
+    return {
+      isConnected:()=>!closed&&browser.isConnected(),
+      contexts:()=>[...contexts],
+      async newContext(options){
+        if(closed)throw Error('Browser closed');
+        const context=await browser.newContext({...options,proxy});
+        if(closed){await context.close();throw Error('Browser closed');}
+        contexts.add(context);
+        context.once('close',()=>contexts.delete(context));
+        return context;
+      },
+      async close(){
+        if(closed)return;
+        closed=true;
+        await Promise.allSettled([...contexts].map(context=>context.close()));
+        if(--entry.users===0){
+          if(current===entry)current=null;
+          await browser.close();
+        }
+      }
+    };
+  };
+}
+
+const pixelBrowser=browserPool(async()=>{
+  const {browserEgress}=await import('./cast-egress.mjs');
+  const guard=await browserEgress();
+  try{
+    const browser=await launchBrowser(guard.proxy);
+    browser.once('disconnected',()=>guard.close());
+    return browser;
+  }catch(error){guard.close();throw error;}
+});
+
+export function playbackBrowser(proxy){
+  return process.platform==='android'?pixelBrowser(proxy):launchBrowser(proxy);
+}
+
+async function launchBrowser(proxy){
   const android=process.platform==='android';
   // The registry reads this at import time, before the executable is selected.
   if(android)process.env.PLAYWRIGHT_BROWSERS_PATH ||= join(homedir(),'.cache','ms-playwright');

@@ -11,13 +11,14 @@ test('full-screen Cinema navigates all tabs and keeps browsing position across R
   await page.setViewportSize({width,height:width===320?640:844});
   await expect.poll(()=>page.locator('.sheet-panel').evaluate(el=>Math.round(el.getBoundingClientRect().height))).toBe(width===320?640:844);
   await expect(page.locator('#movie-view-browse')).toHaveAttribute('aria-current','page');
-  const remote=page.getByRole('button',{name:'Remote',exact:true});
+  await expect(page.getByRole('button',{name:'Remote',exact:true})).toHaveCount(0);
+  const remote=page.locator('#close-sheet');
   const shortcut=await remote.boundingBox(),title=await page.locator('#sheet-title').boundingBox();
   expect(shortcut.height).toBeGreaterThanOrEqual(44);
   expect(shortcut.x).toBeGreaterThan(title.x+title.width);
   expect(Math.abs(shortcut.y+shortcut.height/2-title.y-title.height/2)).toBeLessThan(2);
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content','#0b0b0d');
-  await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute('content','black-translucent');
+  await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute('content','default');
   await expect(page.locator('html')).toHaveCSS('background-color','rgb(11, 11, 13)');
   expect(await page.locator('#sheet').evaluate(el=>getComputedStyle(el,'::before').backgroundColor)).toBe('rgb(11, 11, 13)');
   await page.locator('#movie-view-usage').click();
@@ -32,7 +33,7 @@ test('full-screen Cinema navigates all tabs and keeps browsing position across R
   await expect(page.locator('#movie-home .home-feature')).toBeVisible();
   await expect.poll(()=>page.locator('#sheet-body').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeGreaterThan(125);
   await page.locator('#sheet-body').evaluate(el=>el.scrollTop=125);
-  await page.locator('#cinema-remote').click();
+  await page.locator('#close-sheet').click();
   await expect(page.locator('#sheet')).not.toBeVisible();
   await expect(page.locator('meta[name="theme-color"]')).not.toHaveAttribute('content','#0b0b0d');
   await page.locator('#play-on-tv').click();
@@ -64,7 +65,7 @@ test('Home Screen status area follows the visible view and system theme',async({
   await page.locator('#play-on-tv').click();
   await check('#0b0b0d','rgb(11, 11, 13)',true);
   await page.emulateMedia({colorScheme:theme==='dark'?'light':'dark'});
-  await page.locator('#cinema-remote').click();
+  await page.locator('#close-sheet').click();
   await check(...(theme==='dark'?['#f4f4f4','rgb(244, 244, 244)']:['#121212','rgb(18, 18, 18)']),false);
  }
 });
@@ -82,7 +83,7 @@ test('installed app switches tint before opening Cinema and refreshes without Se
  await page.locator('#play-on-tv').click();
  expect(await page.evaluate(()=>window.initialTint)).toBe('#0b0b0d');
  await expect(page.locator('#movie-search')).not.toBeFocused();
- await page.locator('#cinema-remote').click();
+ await page.locator('#close-sheet').click();
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
  await expect(page.locator('meta[name="theme-color"]')).toHaveCount(1);
  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content','#121212');
@@ -144,7 +145,7 @@ test('mini-player controls the current movie from every Cinema tab without repla
  await expect(page.locator('#cast-toggle')).toBeEnabled();
  await page.locator('#cinema-back').click();
  await expect(page.locator('#movie-view-history')).toHaveAttribute('aria-current','page');
- await page.locator('#cinema-remote').click();
+ await page.locator('#close-sheet').click();
  await expect(page.locator('#remote-playing')).toBeVisible();
  await page.locator('#play-on-tv').click();
  await expect(page.locator('#movie-view-history')).toHaveAttribute('aria-current','page');

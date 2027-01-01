@@ -23,7 +23,7 @@ export class LGTV{
   for(const call of this.pending.values()){clearTimeout(call.timer);call.reject(new RemoteError('The TV connection changed. Try again after reconnecting.',409));}
   this.pending.clear();this.controlTail=Promise.resolve();this.controlQueue=0;this.state='disconnected';this.message=message;this.loadingApps=false;this.keyboardActive=false;
  }
- disconnect(message=''){this.wanted=false;this.cancelRetry();this.closeTransport(message);}
+ disconnect(message=''){this.pinMismatch=false;this.wanted=false;this.cancelRetry();this.closeTransport(message);}
  retryNow(){
   if(this.state!=='reconnecting'||!this.wanted||!this.hasSavedPairing()||this.store.data.autoReconnect===false)return;
   const now=Date.now();
@@ -42,7 +42,7 @@ export class LGTV{
  }
  connect({automatic=false}={}){
   const tv=this.store.data.profile;if(!tv)throw new RemoteError('Choose a TV first.');localAddress(tv.address);
-  this.cancelRetry();this.closeTransport();this.wanted=true;this.automatic=automatic;if(!automatic)this.retryCount=0;
+  this.pinMismatch=false;this.cancelRetry();this.closeTransport();this.wanted=true;this.automatic=automatic;if(!automatic)this.retryCount=0;
   this.apps=[];this.appStatus='unknown';const saved=this.saved();this.open(saved?.port!==3000,saved);
  }
  open(secure,saved){
@@ -83,6 +83,7 @@ export class LGTV{
    if(secure&&!saved&&!opened&&['ECONNREFUSED','ETIMEDOUT'].includes(error.code)){
     this.closeTransport();this.open(false,null);return;
    }
+   this.pinMismatch=error.code==='CERT_CHANGED';
    this.fail(error.code==='CERT_CHANGED'?'LG certificate changed. Verify the TV before forgetting its pairing.':'Couldn’t reach LG. Check power, Wi-Fi and LG Connect Apps.',error.code!=='CERT_CHANGED');
   });
   socket.on('close',()=>{if(generation===this.generation)this.fail('LG connection closed.',true);});
