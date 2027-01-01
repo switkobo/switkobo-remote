@@ -23,7 +23,7 @@ function vapidSubject(value){
  const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port||!u.hostname.includes('.')||/^localhost$/i.test(u.hostname))throw Error('Invalid Web Push contact setting.');return u.href;
 }
 export async function sendPush(subscription,payload,{vapidDetails}){
- const details=webpush.generateRequestDetails(subscription,JSON.stringify(payload),{vapidDetails,TTL:86400,urgency:'normal',topic:payload.kind==='update'?'tv-remote-update':'tv-remote-test'});
+ const details=webpush.generateRequestDetails(subscription,JSON.stringify(payload),{vapidDetails,TTL:86400,urgency:'normal',topic:payload.kind==='update'?'tv-remote-update':payload.kind==='episode'?'tv-remote-ep-'+payload.id:'tv-remote-test'});
  await new Promise((resolve,reject)=>{
   const request=https.request(details.endpoint,{method:details.method,headers:details.headers,signal:AbortSignal.timeout(8000),maxHeaderSize:8192},response=>{
    let size=0;response.on('data',chunk=>{size+=chunk.length;if(size>8192)response.destroy();});response.on('error',()=>reject(Error('Push service response interrupted.')));
@@ -38,7 +38,7 @@ export class UpdatePush{
   try{if(fs.statSync(this.file).size>262144)throw Error();this.data=JSON.parse(fs.readFileSync(this.file,'utf8'));
    if(this.data.version!==1||!Array.isArray(this.data.subscriptions)||this.data.subscriptions.length>32)throw Error();
    const key=createECDH('prime256v1');key.setPrivateKey(Buffer.from(this.data.keys.privateKey,'base64url'));if(key.getPublicKey().toString('base64url')!==this.data.keys.publicKey)throw Error();
-   for(const record of this.data.subscriptions){record.subscription=pushSubscription(record.subscription);if(record.id!==this.id(record.subscription)||typeof record.origin!=='string'||new URL(record.origin).origin!==record.origin||!versionPattern.test(record.notifiedVersion)||!Number.isFinite(record.nextAttempt)||!Number.isInteger(record.attempts)||record.attempts<0||record.attempts>3)throw Error();}
+   for(const record of this.data.subscriptions){record.subscription=pushSubscription(record.subscription);if(record.id!==this.id(record.subscription)||typeof record.origin!=='string'||new URL(record.origin).origin!==record.origin||!versionPattern.test(record.notifiedVersion)||!Number.isFinite(record.nextAttempt)||!Number.isInteger(record.attempts)||record.attempts<0||record.attempts>3||(record.episodes!==undefined&&typeof record.episodes!=='boolean'))throw Error();}
   }catch(error){if(error.code!=='ENOENT')throw Error('Private notification settings could not be read. Check notifications.json in the helper data folder.');this.data={version:1,keys:webpush.generateVAPIDKeys(),subscriptions:[]};this.save();}
  }
  save(){const temp=this.file+'.tmp';fs.writeFileSync(temp,JSON.stringify(this.data),{mode:0o600});fs.renameSync(temp,this.file);}
@@ -51,7 +51,7 @@ export class UpdatePush{
   const old=this.data.subscriptions.find(r=>r.id===id);if(old&&old.origin!==origin)throw new RemoteError('Use the app address where notifications were enabled.',409);
   if(!old&&this.data.subscriptions.length>=32)throw new RemoteError('The PC has reached its notification device limit. Turn notifications off on an unused device.',409);
   if(old)old.subscription=subscription;else this.data.subscriptions.push({id,origin,subscription,notifiedVersion:build,attemptVersion:build,attempts:0,nextAttempt:0,lastTestAt:null});
-  this.save();return {id,registered:true};
+  this.save();return {id,registered:true,episodes:(old||this.data.subscriptions.at(-1)).episodes===true};
  }
  remove(id,origin){const record=this.record(id,origin);if(record){this.data.subscriptions=this.data.subscriptions.filter(r=>r!==record);this.save();}return {registered:false};}
  async deliver(record,payload){
@@ -60,6 +60,22 @@ export class UpdatePush{
   try{await this.send(record.subscription,payload,{vapidDetails:{subject:this.subject,...this.data.keys}});}
   catch(error){if([404,410].includes(error.statusCode)){this.data.subscriptions=this.data.subscriptions.filter(r=>r!==record);this.save();throw new RemoteError('Notifications have expired on this device. Enable them again.',410);}throw new RemoteError('The push service could not accept the notification. Check the PC internet connection and try again.',503);}
   finally{this.inFlight.delete(record.id);}
+ }
+ // New episode alerts are opt-in per device and the choice is kept and enforced here, not in the app.
+ prefer(id,origin,input){
+  const record=this.record(id,origin);if(!record)throw new RemoteError('Enable notifications on this device first.',404);
+  if(typeof input?.episodes!=='boolean')throw new RemoteError('Choose whether this device gets new episode alerts.');
+  record.episodes=input.episodes;this.save();return {episodes:record.episodes};
+ }
+ episodeDevices(){return this.data.subscriptions.filter(r=>r.episodes===true).length;}
+ async announce(payload){
+  let recipients=0,sent=0;
+  for(const record of [...this.data.subscriptions]){
+   if(record.episodes!==true||!this.data.subscriptions.includes(record))continue;
+   if(record.subscription.expirationTime&&record.subscription.expirationTime<=this.now()){this.remove(record.id,record.origin);continue;}
+   recipients++;try{await this.deliver(record,payload);sent++;}catch{}
+  }
+  return {recipients,sent};
  }
  async test(id,origin){
   const record=this.record(id,origin);if(!record)throw new RemoteError('Enable notifications on this device first.',404);

@@ -10,6 +10,8 @@ import {WatchLibrary,watchMedia} from '../watch-library.mjs';
 import {recommend} from '../catalog-discovery.mjs';
 import {SubtitleStore,SubtitleService} from '../subtitles.mjs';
 import {UpdatePush} from '../push.mjs';
+import {EpisodeAlerts} from '../episode-alerts.mjs';
+import {household} from '../viewers.mjs';
 import {YoutubeRemote} from '../youtube.mjs';
 let subtitleFailure=false,legacySubtitles=false;
 const uiPort=Number(process.env.REMOTE_UI_PORT||48866);
@@ -19,6 +21,8 @@ const testLauncher=launcherPage([{url:'http://192.168.0.151:48765/#access'+'='+'
 const directory=mkdtempSync(path.join(os.tmpdir(),'switkobo-ui-'));
 const store=new Store(directory),library=new WatchLibrary(directory),subtitleStore=new SubtitleStore(directory,{environment:{}});
 let pushEvents=[],pushFailure=false;const push=new UpdatePush(directory,{build:()=>release,send:async(_subscription,payload)=>{if(pushFailure)throw Error('Simulated push service outage');pushEvents.push(payload);}});
+// New episode alerts read the real My list and push settings. Only TMDB is faked, with one series whose latest episode tests can move.
+let airedEpisode=1;const episodes=new EpisodeAlerts(directory,{push,titles:()=>household(library).data.profiles.flatMap(p=>p.list),database:()=>({get:async()=>({name:'Breaking Bad',last_episode_to_air:{season_number:2,episode_number:airedEpisode,air_date:new Date(Date.now()-86400000).toISOString().slice(0,10),name:'Episode '+airedEpisode}})})});
 const subtitleService=new SubtitleService(subtitleStore,{fetcher:async url=>{if(subtitleFailure)return new Response('{}',{status:503});const u=new URL(url);if(u.pathname==='/search')return new Response(JSON.stringify([{id:'test',url:'https://sub.wyzie.io/c/test?tok=private-test-token',format:'srt',display:'English',language:'en',release:u.searchParams.get('id')==='1396'?'Breaking.Bad.S02E02.WEB':'Interstellar.2014.WEB.1080p',source:'test',downloadCount:123}]));return new Response('1\n00:00:40,000 --> 00:00:46,000\nSynthetic subtitle fixture\n');}});
 const subtitleStatus=subtitleService.status.bind(subtitleService);subtitleService.status=()=>legacySubtitles?null:subtitleStatus();
 store.update({accessKey:'a'.repeat(64),profile:{name:'Samsung Q65B',address:'192.168.0.20',mac:''}});
@@ -52,7 +56,7 @@ const youtube=new YoutubeRemote(store,{wait:async()=>{},poll:async(_query,signal
  return {code:200,body:'6\n[1,1,0]'};
 }});
 cast.usage={report:()=>({periods:[{id:'2026-12-01',bytes:0}],selected:'2026-12-01',servers:{},total:{bytes:0},since:'2026-12-01',warning:''})};
-const helper=createHelper({store,tv,cast,catalog,library,push,youtube,subtitles:subtitleService,port:uiPort,addresses:[],addressProvider:()=>['192.168.0.151'],discover:async()=>[{name:"Living room",address:"192.168.0.21",model:"Samsung Q65B",mac:""}]});
+const helper=createHelper({store,tv,cast,catalog,library,push,episodes,youtube,subtitles:subtitleService,port:uiPort,addresses:[],addressProvider:()=>['192.168.0.151'],discover:async()=>[{name:"Living room",address:"192.168.0.21",model:"Samsung Q65B",mac:""}]});
 const listener=helper.server.listeners('request')[0];helper.server.removeAllListeners('request');
 let restarting=false;
 helper.server.on('request',(req,res)=>{
@@ -62,6 +66,7 @@ helper.server.on('request',(req,res)=>{
  if(requestURL.pathname==='/__test/release'){const version=requestURL.searchParams.get('v');if(!/^[a-f0-9]{12}$/.test(version||'')){res.writeHead(400).end();return;}release=version;brokenUpdate=requestURL.searchParams.get('fail')==='1';res.end('ok');return;}
  if(requestURL.pathname==='/__test/push-events'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({events:pushEvents,registrations:push.data.subscriptions.length}));return;}
  if(requestURL.pathname==='/__test/push-fail'){pushFailure=true;res.end('ok');return;}
+ if(requestURL.pathname==='/__test/episode-aired'){airedEpisode=Number(requestURL.searchParams.get('e'))||1;void episodes.check({force:true}).then(()=>res.end('ok'));return;}
  if(requestURL.pathname==='/__test/push-check'){void push.check().then(()=>res.end('ok'));return;}
  if(requestURL.pathname==='/app-version.json'){res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');res.end(JSON.stringify({version:release}));return;}
  if(requestURL.pathname==='/service-worker.js'){res.setHeader('Content-Type','text/javascript');res.setHeader('Cache-Control','no-store');res.end(readFileSync(new URL('../public/service-worker.js',import.meta.url),'utf8').replace(/^const CACHE=.*;$/m,"const CACHE='switkobo-shell-"+release+"';"));return;}
@@ -72,6 +77,7 @@ helper.server.on('request',(req,res)=>{
   restarting=false;
    youtube.cancel();store.update({youtube:null});
    pushEvents=[];pushFailure=false;push.data.subscriptions=[];push.save();
+   airedEpisode=1;episodes.data={version:1,checkedAt:0,series:{}};episodes.save();for(const person of household(library).data.profiles)person.list=[];
    void cast.close();subtitleFailure=false;legacySubtitles=false;try{unlinkSync(path.join(directory,'.env'));}catch{}subtitleStore.data={version:1,key:'',language:'en',entries:{}};subtitleService.cache.clear();subtitleService.results.clear();holdMovie=false;release=testBuild;brokenUpdate=false;starts=[];library.entries.clear();library.suppressed.clear();library.save();status='connected';message='';commands=[];apps=[];loadingApps=false;appStatus='unknown';unavailableApps=false;
    store.update({profile:{name:'Samsung Q65B',address:'192.168.0.20',mac:''},shortcuts:[],pairing:null,autoReconnect:true});
    res.end('ok');return;
