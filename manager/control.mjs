@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import {spawn,spawnSync,execFileSync} from 'node:child_process';
 import {publish,receive,release,verifyLive} from './deploy.mjs';
+import {readings} from './health.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
@@ -64,8 +65,9 @@ function logs(){
 async function status(){
   const remote=await api('state').catch(()=>null);
   const proc=server();
-  let battery={};
+  let battery=null;
   try{battery=JSON.parse(execFileSync('termux-battery-status',[],{timeout:3500,stdio:['ignore','pipe','ignore']}));}catch{}
+  const sysfs=name=>read('/sys/class/power_supply/battery/'+name);
   let age=null;
   try{
     const last=read('recovery.log').trim().split('\n').reverse().find(l=>l.endsWith('Started remote '+proc.pid));
@@ -74,7 +76,7 @@ async function status(){
   return {service:remote?'Running':proc?'Unresponsive':'Stopped',version:JSON.parse(read('app/public/app-version.json')).version,
     release:release(),previous:release('manager/previous'),
     tv:remote?.profile?.name,connection:remote?.state,uptime:Math.floor(os.uptime()),age,rss:proc?.rss,pid:proc?.pid,
-    battery:battery.percentage,temp:battery.temperature,health:battery.health,power:battery.status,
+    ...readings(battery,sysfs),
     free:Math.round(os.freemem()/1048576),total:Math.round(os.totalmem()/1048576)};
 }
 async function stop(recovery=false){

@@ -4,6 +4,21 @@ Open **Switkobo Manager** on the Windows desktop. Use **switkobo.local** on the 
 
 The dashboard refreshes once a minute while visible. **Refresh** requests a fresh reading. Server memory is the Node remote's resident memory. Server uptime starts with the current Node process. Device uptime starts at Android boot. The TV's connection is separate from the server state.
 
+## Pixel health
+
+The sidebar shows the battery level, the power state (Charging, On battery, Full or Not charging), the battery temperature and the health Android reports. The Pixel reads them from termux-battery-status and falls back, value by value, to the kernel battery files under /sys/class/power_supply/battery where Android lets Termux read them. A value neither source can supply, or one outside a plausible range, shows as **Not available**.
+
+A written warning appears under the readings and in Activity when:
+
+- the battery is at 40 °C or above (running hot)
+- the battery is at 45 °C or above (very hot, stop playback and let it cool)
+- the battery is at 20% or below and the Pixel is on battery or not charging
+- Android reports battery health other than good
+
+The limits are set once, in `limits` in manager/health.mjs, and the Pixel decides which warnings apply. The readings are part of the existing status reply. No command was added and none takes arguments.
+
+The Windows app does not update the Pixel's management service. Copy manager/control.mjs and manager/health.mjs to ~/pixel-tv/manager on the Pixel together, then run bash ~/pixel-tv/manager/install.sh to check them. Until then the dashboard still shows the readings from the older service, but the temperature and low battery warnings do not appear.
+
 ## Service controls
 
 - **Pixel QR** opens Pixel Control on an iPhone on the same Wi-Fi. The manager generates it locally from the saved mobile admin key, even when wireless debugging is unavailable. The wireless debugging prompt also offers this code. Keep it private. It grants phone and server access and hides after 90 seconds without revoking access.

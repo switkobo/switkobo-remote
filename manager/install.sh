@@ -3,6 +3,7 @@ set -eu
 umask 077
 cd "$HOME/pixel-tv/manager"
 node --check control.mjs
+node --check health.mjs
 test -s manager.pub
 if [ ! -f hostkey ]; then ssh-keygen -q -t ed25519 -N '' -f hostkey; fi
 printf 'restrict %s\n' "$(cat manager.pub)" > authorized
