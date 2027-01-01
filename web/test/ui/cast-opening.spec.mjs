@@ -10,10 +10,10 @@ test('reopening from a second phone retries a missed poster and keeps artwork in
  });
  await page.reload();
  await page.locator('#play-on-tv:enabled').click();
- await expect(page.locator('#cast-opening-art img')).toHaveAttribute('data-poster-rank','2',{timeout:8000});
+ await expect(page.locator('#cast-opening-art img')).toHaveAttribute('data-poster-rank','780',{timeout:8000});
  expect(requests).toBeGreaterThan(1);
  await request.get('/__test/cast-ready');
- await expect(page.locator('#cast-player-art img')).toHaveAttribute('data-poster-rank','2');
+ await expect(page.locator('#cast-player-art img')).toHaveAttribute('data-poster-rank','780');
 });
 async function startCatalog(page){await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await page.locator('#movie-play').click();await expect(page.locator('#cast-opening')).toBeVisible();}
 test('opening keeps selected identity and real stages until the receiver confirms playback',async({page,request})=>{

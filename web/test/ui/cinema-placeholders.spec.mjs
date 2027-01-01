@@ -29,7 +29,7 @@ test('artwork fades after decoding and title details never block Play',async({pa
  const item={source:'tmdb',type:'movie',id:'157336',poster:true,title:'Interstellar',year:2014};
  await page.route('**/api/catalog/home',r=>r.fulfill({json:{popular:[]}}));
  await page.route('**/api/catalog/search',r=>r.fulfill({json:{results:[item]}}));
- const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+ const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
  const poster=await hold(page,'catalog/poster',{image});
  const summary=await hold(page,'catalog/details',{synopsis:'A long journey.',runtime:169});
  await open(page);await page.click('#cinema-find');await page.fill('#movie-search','Interstellar');

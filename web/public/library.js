@@ -874,7 +874,9 @@ async function stepFeature(host,direction){
 }
 document.addEventListener('visibilitychange',()=>{const clock=featureAuto.clock;if(!clock)return;if(document.hidden)clock.pause();else if(!featureAuto.held&&clock.playState==='paused')clock.play();});
 function bindFeatureGestures(host){
- if(host.featureGestures)return;host.featureGestures=true;let start=null,swipedAt=0;
+ if(host.featureGestures)return;host.featureGestures=true;
+ // No swipe has happened yet. A zero here would swallow taps during the page's first 400 ms.
+ let start=null,swipedAt=-Infinity;
  host.addEventListener('pointerdown',e=>{
   if(!e.isPrimary||!e.target.closest('.spotlight:not(.compact)'))return;
   start={x:e.clientX,y:e.clientY};featureAuto.held=true;featureAuto.clock?.pause();
