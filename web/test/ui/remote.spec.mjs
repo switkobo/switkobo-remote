@@ -423,7 +423,7 @@ test('TV discovery empty, error and dismissed results leave manual recovery avai
 
 test('first TV setup searches automatically and keeps the manual form secondary',async({page,request})=>{
  await request.get('/__test/unconfigured');await page.reload();
- await page.getByRole('button',{name:'Connect a TV',exact:true}).click();
+ await page.getByRole('button',{name:'Connect',exact:true}).click();
  await expect(page.getByRole('button',{name:/Living room/})).toBeVisible();
  await expect(page.getByLabel('TV IP address',{exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:/Living room/}).click();

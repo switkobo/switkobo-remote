@@ -44,7 +44,7 @@ test('swiping tabs follows their order, preserves the search draft and never sta
  await swipeMovieView(page);await expect(nav(page,'History')).toHaveAttribute('aria-current','page');await expect.poll(()=>page.locator('.library-outgoing').count()).toBe(0);
  await swipeMovieView(page);await expect(nav(page,'Data usage')).toHaveAttribute('aria-current','page');
  await page.emulateMedia({reducedMotion:'reduce'});await swipeMovieView(page,{dx:140});await expect(nav(page,'History')).toHaveAttribute('aria-current','page');await swipeMovieView(page,{dx:140});await expect(nav(page,'Search')).toHaveAttribute('aria-current','page');await expect(page.locator('#movie-search')).toHaveValue('My unfinished search');
- expect(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);expect(await(await request.get('/__test/starts')).json()).toEqual([]);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
+ await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);expect(await(await request.get('/__test/starts')).json()).toEqual([]);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 test('tab swipes leave vertical scrolling, controls, poster rails and cancelled gestures alone',async({page})=>{
  for(const gesture of [{dx:10},{dx:40},{dx:-30,dy:140},{cancel:true},{multi:true},{selector:'#movie-search'},{selector:'#catalog-source-picker'}]){await swipeMovieView(page,gesture);await expect(nav(page,'Browse')).toHaveAttribute('aria-current','page');}

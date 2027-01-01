@@ -283,6 +283,8 @@ for(const playing of [true,false])test('Cinema keeps short views above the foote
  if(playing)await page.locator('#cast-browse').click();
  const body=page.locator('#sheet-body');
  for(const id of ['mine','history','find','discover']){
+  // Search has no tab bar. Leave it before changing tabs.
+  if(id==='discover')await page.locator('#cinema-back').click();
   await page.locator(id==='find'?'#cinema-find':'#movie-view-'+id).click();
   if(id==='discover'){
    await page.locator('[data-service=netflix]').click();
@@ -376,7 +378,7 @@ test('Now Playing shows Auto 4K and fixed 4K for a compatible stream',async({pag
  await expect(page.getByRole('option',{name:'2160p 4K'})).toBeVisible();
 });
 test('Now Playing artwork stays pinned while the transport scrolls',async({page})=>{
- await page.route('**/api/catalog/poster',r=>r.fulfill({json:{image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}}));
+ await page.route('**/api/catalog/poster',r=>r.fulfill({json:{image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}}));
  await open(page,{});
  const img=page.locator('#cast-player-art img:not(.poster-fallback)');
  await expect(img).toBeVisible();
@@ -650,7 +652,7 @@ test('Now Playing feedback floats without moving the artwork or controls',async(
 
 async function artworkFixture(page){
  await page.emulateMedia({reducedMotion:'reduce'});
- await page.route('**/api/catalog/poster',r=>r.fulfill({json:{image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}}));
+ await page.route('**/api/catalog/poster',r=>r.fulfill({json:{image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}}));
 }
 async function checkPinned(page,selector){
  const img=page.locator(selector+' .title-art-anchor img:not(.poster-fallback)').first();

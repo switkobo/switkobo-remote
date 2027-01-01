@@ -229,6 +229,8 @@ test('live search keeps focus, follows a saved series and filters history',async
  await expect(page.locator('#movie-home [data-term]')).toHaveText('Breaking');
  await page.locator('#movie-home [data-forget]').click();
  await expect(page.locator('#movie-home [data-term]')).toHaveCount(0);
+ // Search has no tab bar. Leave it before changing tabs.
+ await page.locator('#cinema-back').click();
  await page.locator('#movie-view-history').click();
  await expect(page.locator('#library-page-content .history-feature')).toContainText('S2 E2');
  await page.locator('#library-page-content [data-history-filter=done]').click();

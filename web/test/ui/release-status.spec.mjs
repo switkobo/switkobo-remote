@@ -37,7 +37,7 @@ test('cinema posters and regional release date',async({page})=>{
  const items=['Test film','Another film','Third film','Fourth film'].map((title,i)=>({...movie,id:String(i+1),title,release}));
  await page.route('**/api/catalog/home',r=>r.fulfill({json:{popular:items}}));
  await page.route('**/api/catalog/details',r=>r.fulfill({json:{runtime:120,release}}));
- await page.route('**/api/catalog/poster',r=>r.fulfill({json:{image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}}));
+ await page.route('**/api/catalog/poster',r=>r.fulfill({json:{image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}}));
  await open(page,null);
  await expect(page.locator('[data-pick] .release-tag').first()).toBeVisible();
  await page.click('.spot-title');
