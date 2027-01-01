@@ -320,6 +320,24 @@ test('startup reserve grows only on slower links and steps down before a severe 
   assert.equal(f.cast.snapshot().qualityMode,'auto');
  }
 });
+test('ShuttleTV builds an extra reserve only for slow or retried starts and protects its first refill',async t=>{
+ for(const [ratio,retried,expected] of [[.15,false,[]],[.15,true,[30]],[.6,false,[30]]]){
+  const f=fixture(t),c=f.cast,reserves=[];
+  Object.assign(f.source,{quality:720,initialRatio:ratio,hadStartupRetry:retried,
+   pressure:()=>({slow:true,ahead:7}),reserve:async(_,seconds)=>reserves.push(seconds)});
+  c.start({url:'https://shuttletv.pk/watch/249522?s=3&e=1',quality:720});
+  await c.job;
+  assert.equal(c.watch.provider,'shuttletv');
+  assert.deepEqual(reserves,expected);
+  c.connections.add({res:{destroy(){}},relay:{close(){}}});
+  f.setState('PLAYING',30);await c.refresh();await c.refresh();
+  assert.equal(c.snapshot().refill.target,30);
+  f.source.pressure=()=>({slow:false,ahead:21});await c.refresh();
+  assert.deepEqual(f.actions,['Pause']);
+  f.source.pressure=()=>({slow:false,ahead:31});await c.refresh();
+  assert.deepEqual(f.actions,['Pause','Play']);
+ }
+});
 test('critical shortage pauses before preparing a lower quality and preserves subtitles',async t=>{
  const f=adaptiveFixture(t),c=f.cast;await c.job;
  c.connections.add({res:{destroy(){}},relay:{close(){}}});
@@ -514,6 +532,40 @@ test('a refill resumes the same connection without reloading or changing quality
  f.source.pressure=()=>({slow:false,ahead:25});await c.refresh();
  assert.deepEqual(f.actions,['Pause','Play']);assert.equal(c.uri,uri);
  assert.equal(f.loaded,1);assert.equal(c.data.state,'playing');assert.equal(c.hold,null);
+});
+test('a repeat drain does not restart on one short segment and preserves manual settings',async t=>{
+ const f=await stalledTV(t,false),c=f.cast;
+ let ahead=21;
+ f.source.pressure=()=>({slow:ahead<20,ahead});
+ await c.refresh();
+ ahead=11;c.nextHold=0;f.setState('PLAYING',41);
+ await c.refresh();await c.refresh();
+ assert.deepEqual(c.snapshot().refill,{ahead:11,target:36});
+ ahead=22;await c.refresh();assert.deepEqual(f.actions,['Pause','Play','Pause']);
+ assert.equal(c.lowerJob,null);assert.deepEqual(c.hold.pages,[]);
+ ahead=37;await c.refresh();assert.deepEqual(f.actions,['Pause','Play','Pause','Play']);
+ assert.equal(f.loaded,1);
+});
+test('extended reserve is bounded when the source cannot fill a larger window',async t=>{
+ const f=await stalledTV(t,false),c=f.cast;
+ c.hold.target=36;c.hold.started-=12500;
+ f.source.pressure=()=>({slow:false,ahead:22});
+ await c.refresh();assert.equal(c.data.state,'playing');
+});
+test('adaptive quality skips upgrades just after a buffering pause',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ c.data.adaptive=true;c.nextUpgrade=Date.now()+90000;
+ c.policy={sample:()=>1080,attempted:()=>assert.fail('upgrade during recovery')};
+ c.considerQuality(c.generation);
+ assert.deepEqual(f.prepared,[]);
+});
+test('Auto immediately prepares a lower quality on a second drain within a minute',async t=>{
+ const f=adaptiveFixture(t),c=f.cast;await c.job;
+ c.connections.add({res:{destroy(){}},relay:{close(){}}});
+ c.lastRefill={uri:c.uri,position:10};c.nextAdapt=Date.now()+30000;
+ f.setState('PLAYING',21);await c.refresh();
+ assert.deepEqual(f.prepared,[[480,21]]);
+ assert.equal(c.snapshot().refill.target,36);
 });
 test('a recovered original takes priority over a ready backup and manual playback is respected',async t=>{
  const f=await stalledTV(t),c=f.cast;let closed=false;

@@ -260,6 +260,7 @@ export class CastManager{
     this.recoveries=0;this.slowPolls=0;this.nextAdapt=0;this.pauseAfterLoad=false;
     this.autoServers=Boolean(media?.title&&input.manual!==true&&!localSource);
     this.forecast=null;this.lowerJob=null;this.emergencyAfter=0;this.hold=null;this.nextHold=0;this.nextFallback=0;
+    this.lastRefill=null;
     this.stableFrom=null;this.nextUpgrade=0;
     this.meter=localSource?null:new DeliveryMeter(undefined,this.usage);
     this.trace=new PlaybackTrace();this.transition=null;this.rendition=null;this.abort=new AbortController();this.race=media?.title&&input.manual!==true?new ProviderRace(this,media,quality,preview):null;this.source=this.race?null:localSource||this.sourceFactory();this.player=screen||this.playerFactory(address);this.address=address;this.local=local;
@@ -334,9 +335,13 @@ export class CastManager{
       if(generation!==this.generation)return;
       if(initial!==source)trace.event({event:'quality-downshift'});
     }
-    if(!this.race&&(source.initialRatio>=0.5||initial.initialRatio>=0.5)){
+    // A fast page load can win Auto despite slow or retried video segments.
+    // Reuse the winning stream's cached reads, including on manual starts.
+    const shakyShuttle=media?.provider==='shuttletv'&&
+      (source.hadStartupRetry||source.initialRatio>=0.5||initial.initialRatio>=0.5);
+    if(shakyShuttle||(!this.race&&(source.initialRatio>=0.5||initial.initialRatio>=0.5))){
       this.data.message='Building a playback buffer…';
-      await this.buildReserve(initial,position,18);
+      await this.buildReserve(initial,position,shakyShuttle?30:18);
       if(generation!==this.generation)return;
     }
     await this.loadAt(position,selected,generation,preferences?.delay||0,'start',initial);
@@ -557,11 +562,12 @@ export class CastManager{
       lower:this.source.renditions?.has(480)?480:this.source.renditions?.has(360)?360:null,ahead:source.aheadSeconds,
       retries:this.trace.fetches.retries,playing:this.data.state==='playing',
       remaining:this.data.duration-this.data.position});
-    if(!target)return;
+    if(!target||(target>quality&&now<this.nextUpgrade))return;
     const slow=policy.slow;
     policy.attempted(now,target);
     const token=this.uri,retries=this.trace.fetches.retries;
     const current=()=>generation===this.generation&&this.uri===token&&this.data.adaptive&&
+      (target<=quality||Date.now()>=this.nextUpgrade)&&
       !this.data.busy&&this.data.state==='playing'&&policy===this.policy;
     // Probe the replacement in the background. Leave the active connection
     // and controls alone unless there is enough playable data to switch.
@@ -602,7 +608,7 @@ export class CastManager{
     const hold=this.hold;
     if(!hold||this.data.state!=='paused')return null;
     const ahead=this.rendition.pressure(hold.position).ahead;
-    const target=Math.max(1,Math.min(20,this.data.duration-hold.position-.1));
+    const target=Math.max(1,Math.min(hold.target??20,this.data.duration-hold.position-.1));
     return {ahead:Math.max(0,Math.min(target,ahead)),target};
   }
   // A prepared rendition stays on the current provider. Never commit after
@@ -643,12 +649,26 @@ export class CastManager{
       if(generation!==this.generation||paused.uri!==this.uri)return;
       if(Number.isFinite(paused.time))this.data.position=this.offset+paused.time;
       const position=this.data.position;
-      this.hold={started:Date.now(),position,pages:this.fallbackRoutes(),view:this.rendition};
+      // A 20s reserve gives only 5-8s of headroom above the next pause.
+      // Repeated drains on this stream need a longer runway, even if the
+      // previous pause ended before the quality check had time to run.
+      const previous=this.lastRefill;
+      const repeated=previous?.uri===this.uri&&position>=previous.position&&position-previous.position<60;
+      const earlyDrain=this.watch?.provider==='shuttletv'||this.forecast?.ahead>12;
+      const target=repeated?36:earlyDrain?30:20;
+      this.hold={started:Date.now(),position,pages:this.fallbackRoutes(),view:this.rendition,target,repeated};
+      this.stableFrom=null;
+      this.nextUpgrade=Math.max(this.nextUpgrade||0,Date.now()+90000);
       this.rendition.refilling=true;
       if(this.watch?.provider)this.speeds.set(this.watch.provider,90000);
       Object.assign(this.data,{state:'paused',message:'Buffering video…',transitionError:''});
       this.trace.event({event:'buffer-pause'});this.recordDiagnostics('buffer-pause',true);this.observeProgress(true);
-      void this.buildReserve(this.rendition,position,30).catch(()=>{});
+      void this.buildReserve(this.rendition,position,Math.max(30,target+6)).catch(()=>{});
+      if(repeated&&!this.lowerJob){
+        this.nextAdapt=0;
+        this.hold.triedLower=true;
+        this.prepareLower(position);
+      }
     }catch{ /* A receiver without Pause support keeps the original stream. */ }
     finally{if(generation===this.generation)this.data.busy=false;}
   }
@@ -679,11 +699,19 @@ export class CastManager{
       this.clearHold();return;
     }
     const {ahead,target}=this.refillStatus();
-    if(ahead>=target&&this.connections.size){
+    // A high-bitrate stream may hit the byte cap before the extended target.
+    // Keep the original minimum as an escape if no alternative is ready.
+    const readyMinimum=Math.min(20,target);
+    const task=this.lowerJob,lower=task?.next;
+    const readyLower=lower&&task.token===this.uri&&this.data.qualityMode==='auto'&&
+      lower.pressure?.(hold.position).ahead>=readyMinimum;
+    const limited=elapsed>=12000&&ahead>=readyMinimum&&!hold.ready&&!readyLower;
+    if((ahead>=target||limited)&&this.connections.size){
       this.data.busy=true;
       try{
         const playing=await this.playback('play',generation);
         if(generation!==this.generation||playing.uri!==this.uri)return;
+        this.lastRefill={uri:this.uri,position:hold.position};
         this.clearHold();this.data.state='playing';this.nextHold=Date.now()+5000;
         this.slowPolls=0;this.trace.event({event:'buffer-resume'});
       }catch{
@@ -691,15 +719,11 @@ export class CastManager{
       }finally{if(generation===this.generation)this.data.busy=false;}
       return;
     }
-    const task=this.lowerJob;
     if(elapsed>=3000&&!task&&!hold.triedLower){
       hold.triedLower=true;
       this.prepareLower(hold.position);
     }
-    const lower=task?.next;
-    const readyLower=lower&&task.token===this.uri&&this.data.qualityMode==='auto'&&
-      lower.pressure?.(hold.position).ahead>=target;
-    if(readyLower||(!this.connections.size&&ahead>=target&&elapsed>=3000)){
+    if(readyLower||(!this.connections.size&&ahead>=readyMinimum&&elapsed>=3000)){
       this.data.busy=true;
       this.lowerJob=null;
       try{
