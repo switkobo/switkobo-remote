@@ -401,6 +401,7 @@ test('Last session animates on iPhone with stable page navigation',async({page,r
   await expect(panel).toHaveJSProperty('open',opening);
  }
  await page.emulateMedia({reducedMotion:'reduce'});
+ await page.waitForFunction(()=>motionPreference.matches);
  expect(await click()).toBe(false);
  await expect(panel).toHaveJSProperty('open',true);
  expect(errors).toEqual([]);

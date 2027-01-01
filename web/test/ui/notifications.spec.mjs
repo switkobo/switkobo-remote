@@ -14,7 +14,11 @@ async function mock(page,{installed=true,permission='default'}={}){
   Object.defineProperty(navigator.serviceWorker,'register',{configurable:true,value:async()=>registration});Object.defineProperty(navigator.serviceWorker,'getRegistration',{configurable:true,value:async()=>registration});
  },{fixture,installed,permission});
 }
-async function open(page){await page.locator('#header-settings').click();await page.locator('#update-notifications').click();}
+async function open(page){await page.locator('#header-settings').click();await page.locator('#update-notifications').click();
+ await page.locator('#toggle-update-notifications').evaluate(async el=>{
+  for(let node=el;node;node=node.parentElement)await Promise.allSettled(node.getAnimations().filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished));
+ });
+}
 test.beforeEach(async({request})=>{await request.get('/__test/reset');});
 async function launch(page,options){await mock(page,options);await page.goto('/#access='+'a'.repeat(64));await expect(page.locator('#connection-label')).toHaveText('Connected on your network');}
 

@@ -105,4 +105,5 @@ test('cast and suggestions are optional, preserve the title stack and do not sta
  await expect(row.locator('button').last()).toBeFocused();
  await page.click('#cinema-back');await expect(page.locator('.spot-title')).toBeVisible();
  expect(starts).toBe(0);expect(errors).toEqual([]);
+ await page.unrouteAll({behavior:'wait'});
 });
