@@ -17,7 +17,7 @@ A written warning appears under the readings and in Activity when:
 
 The limits are set once, in `limits` in manager/health.mjs, and the Pixel decides which warnings apply. The readings are part of the existing status reply. No command was added and none takes arguments.
 
-The Windows app does not update the Pixel's management service. Copy manager/control.mjs and manager/health.mjs to ~/pixel-tv/manager on the Pixel together, then run bash ~/pixel-tv/manager/install.sh to check them. Until then the dashboard still shows the readings from the older service, but the temperature and low battery warnings do not appear.
+For an existing paired Pixel, unlock the device, leave Termux at an idle prompt and run `manager/update-wireless.ps1` over authorized USB debugging. This installs the health and wireless modules before replacing the management script. A normal web deployment leaves the management service unchanged.
 
 ## Service controls
 

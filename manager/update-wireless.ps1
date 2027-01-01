@@ -15,7 +15,7 @@ if($Port){
 if(!$expected -or (& $adb -P $AdbServer -s $device shell getprop ro.serialno) -cne $expected){throw 'Unlock and authorize the paired Pixel first.'}
 $id=[guid]::NewGuid().ToString('N')
 $pkg="$dir\wireless-$id.tgz"
-tar -czf $pkg -C manager control.mjs wireless.mjs pixel-control.mjs install-wireless.sh
+tar -czf $pkg -C manager control.mjs health.mjs wireless.mjs pixel-control.mjs install-wireless.sh
 if($LASTEXITCODE){throw 'Packaging failed'}
 $sum=(Get-FileHash $pkg).Hash.ToLowerInvariant()
 & $adb -P $AdbServer -s $device reverse --no-rebind tcp:38628 tcp:38628

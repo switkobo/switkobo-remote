@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {limits,level,temperature,power,health,alerts,readings} from './health.mjs';
 
@@ -59,4 +60,14 @@ test('low battery alerts only when it is not charging',()=>{
 });
 test('a hot, draining phone raises both alerts',()=>{
   assert.deepEqual(readings({percentage:12,temperature:46.04,status:'DISCHARGING',health:'OVERHEAT'}).alerts,['critical','low']);
+});
+test('the Pixel updater installs each management dependency before switching the entry point',()=>{
+  const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
+  const archive=read('update-wireless.ps1').split(/\r?\n/).find(line=>line.startsWith('tar -czf '));
+  const install=read('install-wireless.sh').split('mv control.mjs ../control.mjs')[0];
+  for(const module of ['health.mjs','wireless.mjs','pixel-control.mjs']){
+    assert.ok(archive.split(' ').includes(module));
+    assert.ok(install.includes('node --check '+module));
+    assert.ok(install.includes('mv '+module+' ../'+module));
+  }
 });
