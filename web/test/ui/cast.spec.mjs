@@ -211,5 +211,6 @@ test('stream meter shows slow delivery and keeps the breakdown open on refresh',
  await expect(meter.locator('dl')).toBeVisible();
  await meter.locator('.usage-log>summary').click();
  await expect(meter.locator('.usage-results')).toContainText('No streaming activity');
- expect(await meter.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ // The log animates open. Check the width once it has settled.
+ await expect.poll(()=>meter.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
 });
