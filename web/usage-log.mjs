@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const providers=new Set(['movy','shuttletv','cinejoy','sweetfox','cinelite','aether','dulo','fourmovie','other']);
+const providers=new Set(['movy','shuttletv','cinejoy','sweetfox','cinelite','aether','dulo','fourmovie','bikiniflix','other']);
 const empty=()=>({bytes:0,discarded:0,retries:0,retryBytes:0,reads:0,failed:0,ms:0});
 const valid=row=>row&&Object.keys(empty()).every(k=>Number.isFinite(row[k])&&row[k]>=0);
 const dateKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');

@@ -72,3 +72,17 @@ test('unsupported fragmented media never starts parallel segment requests',async
  await assert.rejects(s.prepareStartup(0,false,()=>{},true),/protected/);
  assert.deepEqual(calls,['init']);await s.close();
 });
+
+test('Cno can change masters after a child playlist fails without retrying the stale master in a loop',async()=>{
+ const {PlaylistBackoff}=await import('../cast-discovery.mjs');
+ const policy=new PlaylistBackoff();
+ const stale={url:'https://example.org/first.m3u8'},next={url:'https://example.org/next.m3u8'};
+ policy.fail(stale.url,0);
+ assert.deepEqual(policy.available([stale],1499),[]);
+ assert.deepEqual(policy.available([stale],1500),[stale]);
+ assert.deepEqual(policy.available([stale,next],1600),[next]);
+ policy.fail(stale.url,2000);
+ assert.deepEqual(policy.available([stale],4999),[]);
+ assert.deepEqual(policy.available([stale],5000),[stale]);
+ assert.deepEqual(new PlaylistBackoff().available([stale],2001),[stale]);
+});

@@ -71,3 +71,13 @@ test('only the matching Auto start claims the prepared source with the final qua
  assert.equal(cast.watch.provider,'shuttletv');
  assert.equal(cast.preview,null);
 });
+
+test('steady medium speed needs a longer verified buffer, never shortened after retries',()=>{
+ const s=new MovieSource();s.playlist=track('v');s.audioPlaylist=track('a');
+ for(const k of ['v0','v1','v2','a0','a1'])s.cache.set(k,Buffer.alloc(1));
+ assert.equal(s.fastStartReady(0,8800),false);
+ s.cache.set('a2',Buffer.alloc(1));
+ assert.equal(s.fastStartReady(0,8800),true);
+ assert.equal(s.fastStartReady(0,10000),false);
+ s.hadStartupRetry=true;assert.equal(s.fastStartReady(0,8800),false);
+});

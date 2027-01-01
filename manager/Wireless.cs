@@ -10,22 +10,23 @@ partial class Manager {
     static readonly string ToolsDir=Path.Combine(Dir,"scrcpy");
     static readonly string PortFile=Path.Combine(Dir,"pixel-port");
     static Process mirror;
+    static bool usingUsb;
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr handle);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr handle);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr handle,int cmd);
 
-    static ProcessStartInfo Tool(string name,string args){
+    static ProcessStartInfo Tool(string name,string args,int server=5039){
         var info=new ProcessStartInfo(Path.Combine(ToolsDir,name+".exe"),args);
         info.WorkingDirectory=ToolsDir;
         info.UseShellExecute=false;
         info.CreateNoWindow=true;
         // Isolate the bundled ADB from the older USB service on this PC.
-        info.EnvironmentVariables["ANDROID_ADB_SERVER_PORT"]="5039";
+        info.EnvironmentVariables["ANDROID_ADB_SERVER_PORT"]=server.ToString();
         info.EnvironmentVariables["ADB"]=Path.Combine(ToolsDir,"adb.exe");
         return info;
     }
-    static string Adb(string args){
-        var info=Tool("adb",args);
+    static string Adb(string args,int server=5039){
+        var info=Tool("adb",args,server);
         info.RedirectStandardOutput=true;
         using(var p=Process.Start(info)){
             var output=p.StandardOutput.ReadToEndAsync();
@@ -45,7 +46,23 @@ partial class Manager {
         if(id=="")return false;
         if(id!=serial)throw new Exception("Device mismatch. Check the Pixel address before trying again.");
         File.WriteAllText(PortFile,port.ToString());
-        mirror=Process.Start(Tool("scrcpy","--serial="+endpoint+" --window-title=\"Switkobo - Pixel 4a\" --turn-screen-off --no-audio --max-size=1280 --max-fps=30 --video-bit-rate=4M"));
+        return LaunchMirror(endpoint,5039,false);
+    }
+    static bool TryUsb(string serial){
+        if(!System.Text.RegularExpressions.Regex.IsMatch(serial,@"^[A-Za-z0-9_-]+$"))return false;
+        // Windows may give the USB interface to either running ADB server.
+        var listeners=System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+        foreach(int server in new[]{5039,5037}){
+            if(server==5037 && !Array.Exists(listeners,ep=>ep.Port==5037))continue;
+            if(Adb("-s "+serial+" get-state",server)!="device")continue;
+            if(Adb("-s "+serial+" shell getprop ro.serialno",server)!=serial)continue;
+            return LaunchMirror(serial,server,true);
+        }
+        return false;
+    }
+    static bool LaunchMirror(string endpoint,int server,bool usb){
+        usingUsb=usb;
+        mirror=Process.Start(Tool("scrcpy","--serial="+endpoint+" --window-title=\"Switkobo - Pixel 4a\" --turn-screen-off --no-audio --max-size=1280 --max-fps=30 --video-bit-rate=4M",server));
         var watch=Stopwatch.StartNew();
         while(!mirror.WaitForExit(150)){
             mirror.Refresh();
@@ -119,19 +136,31 @@ partial class Manager {
     static bool OpenPixel(int manual){
         string serial=File.ReadAllText(Path.Combine(Dir,"pixel-serial")).Trim();
         if(serial.Length==0)throw new Exception("Missing Pixel serial number.");
-        string ip=Resolve();
+        string ip;
+        try{ip=Resolve();}catch{if(manual==0&&TryUsb(serial))return true;throw;}
         if(manual!=0)return TryPixel(ip,manual,serial);
-        int saved=File.Exists(PortFile)?PixelPort(File.ReadAllText(PortFile)):0;
-        if(TryPixel(ip,saved,serial))return true;
-        int direct=DirectPort(ip,serial);
-        if(direct!=saved && TryPixel(ip,direct,serial))return true;
+        var tried=new System.Collections.Generic.HashSet<int>();
+        Func<int,bool> open=port=>port>0 && tried.Add(port) && TryPixel(ip,port,serial);
+        // Ask the paired host at click time, even after a successful dashboard refresh.
+        int reported=0;
+        try{
+            object value;
+            if(Query("wireless",null,ip).TryGetValue("port",out value))
+                reported=PixelPort(Convert.ToString(value));
+        }catch(Exception){
+            // Earlier Pixel managers don't support the wireless command.
+        }
+        if(open(reported))return true;
+        if(TryUsb(serial))return true;
+        if(File.Exists(PortFile) && open(PixelPort(File.ReadAllText(PortFile))))return true;
+        if(open(DirectPort(ip,serial)))return true;
         foreach(string line in Adb("mdns services").Split('\n')){
             if(!line.StartsWith("adb-"+serial+"-",StringComparison.OrdinalIgnoreCase)||!line.Contains("_adb-tls-connect._tcp"))continue;
             var parts=line.Trim().Split(' ','\t');
             string endpoint=parts[parts.Length-1];
             if(!endpoint.StartsWith(ip+":",StringComparison.Ordinal))continue;
             int port=PixelPort(endpoint.Substring(ip.Length+1));
-            if(port!=saved && port!=direct && TryPixel(ip,port,serial))return true;
+            if(open(port))return true;
         }
         return false;
     }
@@ -139,19 +168,22 @@ partial class Manager {
         var dialog=new Window{Owner=window,Title="Control Pixel",Width=406,SizeToContent=SizeToContent.Height,
             ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var panel=new StackPanel{Margin=new Thickness(22)};
-        panel.Children.Add(new TextBlock{Text="Couldn’t reach wireless debugging. Check Wi-Fi and open Developer options → Wireless debugging on the Pixel. Enter the port shown after the IP address. Use Pixel Control on your phone or USB scrcpy to read it.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
+        panel.Children.Add(new TextBlock{Text="Connect the Pixel by USB or turn on Wireless debugging in Developer options. Choose Retry to find the port automatically. You can also enter the port shown on the Pixel.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
         var qr=new Button{Content="Show Pixel Control QR",MinHeight=36,Margin=new Thickness(0,0,0,14)};
         qr.Click+=async(s,e)=>await OpenPixelQR(dialog,qr);
         panel.Children.Add(qr);
         var field=new TextBox{MaxLength=5,Height=36,VerticalContentAlignment=VerticalAlignment.Center};
         panel.Children.Add(field);
-        var connect=new Button{Content="Connect",IsDefault=true,IsEnabled=false,Height=36,Margin=new Thickness(0,14,0,0)};
-        field.TextChanged+=(s,e)=>connect.IsEnabled=PixelPort(field.Text)>0;
+        var connect=new Button{Content="Retry",IsDefault=true,IsEnabled=true,Height=36,Margin=new Thickness(0,14,0,0)};
+        field.TextChanged+=(s,e)=>{
+            connect.Content=field.Text.Length==0?"Retry":"Connect";
+            connect.IsEnabled=field.Text.Length==0||PixelPort(field.Text)>0;
+        };
         connect.Click+=(s,e)=>dialog.DialogResult=true;
         panel.Children.Add(connect);
         dialog.Content=panel;
         dialog.Loaded+=(s,e)=>field.Focus();
-        return dialog.ShowDialog()==true?PixelPort(field.Text):0;
+        return dialog.ShowDialog()==true?PixelPort(field.Text):-1;
     }
     static async Task ControlPixel(){
         if(mirror!=null&&!mirror.HasExited){
@@ -166,9 +198,9 @@ partial class Manager {
             bool ok=await Task.Run(()=>OpenPixel(0));
             if(!ok&&!check){
                 int port=AskPort();
-                if(port!=0)ok=await Task.Run(()=>OpenPixel(port));
+                if(port>=0)ok=await Task.Run(()=>OpenPixel(port));
             }
-            Activity(ok?"Pixel control opened over Wi-Fi.":"Pixel unavailable. Check Wireless debugging and Wi-Fi.");
+            Activity(ok?(usingUsb?"Pixel control opened over USB.":"Pixel control opened over Wi-Fi."):"Pixel unavailable. Check Wireless debugging and Wi-Fi.");
         }catch(Exception ex){Activity("Pixel control failed. "+ex.Message);}
         finally{Btn("ControlPixel").IsEnabled=true;Set("ControlLabel","Control Pixel");}
     }

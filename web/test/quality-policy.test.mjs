@@ -8,9 +8,9 @@ import {MovieSource} from '../cast-source.mjs';
 test('only compatible 4K renditions are advertised',()=>{
  const source=new MovieSource();
  const master=codec=>'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.64001f"\n720.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=18000000,RESOLUTION=3840x2160,CODECS="'+codec+'"\n2160.m3u8\n';
- for(const codec of ['hvc1.2','avc1.640034']){
+ for(const [codec,allowed] of [['hvc1.2',false],['av01.0.12M.10',false],['avc1.640034',true],['hvc1.2.4.L153.B0,mp4a.40.2',true],['hev1.1.6.L150.B0',true]]){
    source.rememberMaster({url:'https://video.example/master.m3u8',text:master(codec)});
-   assert.deepEqual(source.qualities,codec.startsWith('avc')?[720,2160]:[720]);
+   assert.deepEqual(source.qualities,allowed?[720,2160]:[720]);
  }
 });
 test('HD and 4K are opt-in and require sustained headroom at each step',()=>{
@@ -78,4 +78,16 @@ test('sustained slow receiver progress steps down despite a full source buffer',
  assert.equal(sample(p,220000,{...data,quality:720,position:267}),null);
  p.reset();sample(p,0,data);
  assert.equal(sample(p,18000,{...data,position:78}),null);
+});
+
+test('4K HEVC init accepts clear video with AAC and rejects protected tracks',async()=>{
+ const source=new MovieSource();
+ source.quality=2160;
+ source.playlist={init:'init',duration:4,segments:[{url:'segment',start:0,duration:4}]};
+ for(const header of ['hvc1 mp4a','hev1 mp4a','hvc1 mp4a pssh','hvc1 encv mp4a','hev1 enca','av01 mp4a']){
+  source.read=async()=>Buffer.from(header);
+  if(['hvc1 mp4a','hev1 mp4a'].includes(header))await source.prepareMedia(0,true);
+  else await assert.rejects(source.prepareMedia(0,true),/unsupported codec or protected/);
+ }
+ await source.close();
 });

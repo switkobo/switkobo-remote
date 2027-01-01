@@ -7,7 +7,7 @@ import {RemoteError} from './protocol.mjs';
 export const catalogSources=['cinejoy','movy','aether','shuttletv','sweetfox','cinelite'];
 export function searchQuery(value){if(typeof value!=='string'||/[\x00-\x1f]/.test(value))throw new RemoteError('Enter a title.');const q=value.trim().replace(/\s+/g,' ');if(q.length<2||q.length>100)throw new RemoteError('Enter between 2 and 100 characters for the title.');return q;}
 export function movieID(value){if(typeof value!=='string'||! /^[1-9]\d{0,9}$/.test(value))throw new RemoteError('Choose a title from the search results.');return value;}
-export function catalogRef(id,{source='cinejoy',type='movie'}={}){movieID(id);if(!catalogSources.includes(source)||!['movie','tv'].includes(type))throw new RemoteError('Choose a supported source and title type.');return {id,source,type,key:source+'-'+type+'-'+id};}
+export function catalogRef(id,{source='cinejoy',type='movie'}={}){movieID(id);if((source!=='tmdb'&&!catalogSources.includes(source))||!['movie','tv'].includes(type))throw new RemoteError('Choose a supported source and title type.');return {id,source,type,key:source+'-'+type+'-'+id};}
 export function seasonNumber(value){if(typeof value!=='number'&&!(typeof value==='string'&&/^(?:0|[1-9]\d{0,2})$/.test(value)))throw new RemoteError('Choose a valid season.');const n=Number(value);if(!Number.isInteger(n)||n<0||n>999||value===null||value==='')throw new RemoteError('Choose a valid season.');return n;}
 const clean=(s,max=160)=>String(s||'').replace(/[\x00-\x1f]/g,' ').trim().slice(0,max);
 export function normalizeRating(value){
@@ -15,7 +15,7 @@ export function normalizeRating(value){
  return {source:'tmdb',value:value.value,votes:value.votes};
 }
 export function posterPath(value,size='w185'){
- try{const u=new URL(value);if(u.protocol!=='https:'||u.hostname!=='image.tmdb.org'||u.port||u.username||u.password||u.search||u.hash)return null;const match=u.pathname.match(/^\/t\/p\/(?:w\d+|original)\/([a-zA-Z0-9_-]{1,120}\.(?:jpg|png|webp))$/i);if(!match||!['w185','w342'].includes(size))return null;return '/t/p/'+size+'/'+match[1];}catch{return null;}
+ try{const u=new URL(value);if(u.protocol!=='https:'||u.hostname!=='image.tmdb.org'||u.port||u.username||u.password||u.search||u.hash)return null;const match=u.pathname.match(/^\/t\/p\/(?:w\d+|original)\/([a-zA-Z0-9_-]{1,120}\.(?:jpg|png|webp))$/i);if(!match||!['w185','w342','w500','w780','original'].includes(size))return null;return '/t/p/'+size+'/'+match[1];}catch{return null;}
 }
 export function catalogItems(rows,source='cinejoy'){
  const items=new Map();for(const row of rows.slice(0,100)){
@@ -40,13 +40,14 @@ export function metadataItems(rows,source,filter='all'){
  }catch{}if(items.length>=12)break;}return items;
 }
 export function normalizeSeasons(rows){return (Array.isArray(rows)?rows:[]).slice(0,120).flatMap(s=>{try{const number=seasonNumber(s.season_number??s.number),id=movieID(String(s.id));return [{id,number,name:clean(s.name||('Season '+number),80),count:Math.max(0,Math.min(1000,Number(s.episode_count??s.count)||0))}];}catch{return [];}}).sort((a,b)=>a.number-b.number);}
-export function normalizeEpisodes(rows,season){return (Array.isArray(rows)?rows:[]).slice(0,500).flatMap(e=>{const number=Number(e.episode_number??e.number);if(!Number.isInteger(number)||number<1||number>9999||e.season_number!==undefined&&Number(e.season_number)!==season)return [];try{return [{id:movieID(String(e.id)),number,title:clean(e.name||e.title||('Episode '+number)),synopsis:clean(e.overview||e.synopsis,700)}];}catch{return [];}}).sort((a,b)=>a.number-b.number);}
+export function normalizeEpisodes(rows,season){return (Array.isArray(rows)?rows:[]).slice(0,500).flatMap(e=>{const number=Number(e.episode_number??e.number);if(!Number.isInteger(number)||number<1||number>9999||e.season_number!==undefined&&Number(e.season_number)!==season)return [];try{return [{id:movieID(String(e.id)),number,...(typeof e.still_path==='string'&&/^\/[a-zA-Z0-9_-]{1,120}\.(jpg|png|webp)$/i.test(e.still_path)?{still:e.still_path.slice(1)}:{}),title:clean(e.name||e.title||('Episode '+number)),synopsis:clean(e.overview||e.synopsis,700),...(Number.isSafeInteger(e.runtime)&&e.runtime>0&&e.runtime<1440?{runtime:e.runtime}:{})}];}catch{return [];}}).sort((a,b)=>a.number-b.number);}
 async function posterBytes(path){
+ const limit=path.startsWith('/t/p/original/')?1536000:768000;
  const {address}=await destination('image.tmdb.org:443');
  return new Promise((resolve,reject)=>{
   const req=https.get({hostname:'image.tmdb.org',servername:'image.tmdb.org',port:443,path,lookup:(host,options,callback)=>callback(null,address,4),family:4,agent:false,headers:{Accept:'image/jpeg,image/png,image/webp'},timeout:6000},res=>{
-   const type=String(res.headers['content-type']||'').split(';')[0];if(res.statusCode!==200||!['image/jpeg','image/png','image/webp'].includes(type)||Number(res.headers['content-length'])>512000){res.destroy();reject(new Error('Poster unavailable'));return;}
-   let size=0;const chunks=[];res.on('data',chunk=>{size+=chunk.length;if(size>512000)res.destroy(new Error('Poster too large'));else chunks.push(chunk);});res.on('error',reject);res.on('end',()=>{const bytes=Buffer.concat(chunks);const valid=type==='image/jpeg'?bytes[0]===255&&bytes[1]===216:type==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP';valid?resolve({image:'data:'+type+';base64,'+bytes.toString('base64')}):reject(new Error('Invalid poster'));});
+   const type=String(res.headers['content-type']||'').split(';')[0];if(res.statusCode!==200||!['image/jpeg','image/png','image/webp'].includes(type)||Number(res.headers['content-length'])>limit){res.destroy();reject(new Error('Poster unavailable'));return;}
+   let size=0;const chunks=[];res.on('data',chunk=>{size+=chunk.length;if(size>limit)res.destroy(new Error('Poster too large'));else chunks.push(chunk);});res.on('error',reject);res.on('end',()=>{const bytes=Buffer.concat(chunks);const valid=type==='image/jpeg'?bytes[0]===255&&bytes[1]===216:type==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP';valid?resolve({image:'data:'+type+';base64,'+bytes.toString('base64')}):reject(new Error('Invalid poster'));});
   });req.on('timeout',()=>req.destroy(new Error('Poster request timed out')));req.on('error',reject);
  });
 }
@@ -230,9 +231,31 @@ export class MovieCatalog{
   });
  }
  async poster(value,size='small',options={}){
-  const item=this.item(value,options);if(!['small','large'].includes(size))throw new RemoteError('Choose a supported poster size.');if(!item.posterURL)throw new RemoteError('Poster unavailable.',404);const path=posterPath(item.posterURL,size==='large'?'w342':'w185');if(!path)throw new RemoteError('Poster unavailable.',404);
-  const key=(this.disk?path:item.key)+':'+size;if(this.images.has(key))return this.images.get(key);if(this.imageJobs.has(key))return this.imageJobs.get(key);if(this.imageJobs.size>=6)throw new RemoteError('Posters are loading. Try again.',429);
-  const job=(this.disk?this.disk.poster(path,this.fetchPoster):this.fetchPoster(path)).then(image=>{if(!this.closed){this.images.set(key,image);while(this.images.size>32)this.images.delete(this.images.keys().next().value);}return image;}).catch(()=>{throw new RemoteError('Poster unavailable.',404);}).finally(()=>this.imageJobs.delete(key));this.imageJobs.set(key,job);return job;
+  const item=this.item(value,options);
+  const widths={small:'w185',medium:'w342',card:'w500',large:'w780',hero:'original'};
+  if(typeof size!=='string'||!Object.hasOwn(widths,size))throw new RemoteError('Choose a supported poster size.');
+  const path=posterPath(item.posterURL,widths[size]);if(!path)throw new RemoteError('Poster unavailable.',404);
+  try{return await this.cachedImage(path,(this.disk?path:item.key)+':'+size);}
+  catch(error){
+   if(size!=='hero'||error.status===429)throw error;
+   return this.poster(value,'large',options);
+  }
+ }
+ still(filename){
+  if(typeof filename!=='string'||!/^[a-zA-Z0-9_-]{1,120}\.(jpg|png|webp)$/i.test(filename))throw new RemoteError('Invalid episode still.');
+  const path=posterPath('https://image.tmdb.org/t/p/w342/'+filename,'w780');
+  if(!path)throw new RemoteError('Episode still unavailable.',404);
+  return this.cachedImage(path,'still:'+path);
+ }
+ backdrop(file){
+  if(typeof file!=='string'||!/^\/[a-zA-Z0-9_-]{1,120}\.(jpg|png|webp)$/i.test(file))throw new RemoteError('Artwork unavailable.',404);
+  return this.cachedImage('/t/p/w780'+file,'backdrop:'+file);
+ }
+ async cachedImage(path,key){
+  if(this.images.has(key))return this.images.get(key);if(this.imageJobs.has(key))return this.imageJobs.get(key);if(this.imageJobs.size>=6)throw new RemoteError('Posters are loading. Try again.',429);
+  const job=(this.disk?this.disk.poster(path,this.fetchPoster):this.fetchPoster(path)).then(image=>{if(!this.closed){this.images.set(key,image);let bytes=0;for(const entry of this.images.values())bytes+=entry.image.length;
+   while(this.images.size>1&&bytes>12000000){const oldest=this.images.keys().next().value;bytes-=this.images.get(oldest).image.length;this.images.delete(oldest);}
+   while(this.images.size>32)this.images.delete(this.images.keys().next().value);}return image;}).catch(()=>{throw new RemoteError('Poster unavailable.',404);}).finally(()=>this.imageJobs.delete(key));this.imageJobs.set(key,job);return job;
  }
  remember(media){const ref=catalogRef(media.id,{source:media.source,type:media.type}),old=this.items.get(ref.key);if(old){if(!old.posterURL&&posterPath(media.posterURL))old.posterURL=media.posterURL;return;}let page;if(media.source==='aether'&&media.page?.startsWith('https://aether.st/'))page=media.type==='tv'?media.page.replace(/\/[0-9]+\/[0-9]+$/,''):media.page;this.items.set(ref.key,{...ref,title:media.title,year:media.year,synopsis:media.synopsis,rating:normalizeRating(media.rating),genres:media.genres,posterURL:posterPath(media.posterURL)?media.posterURL:null,...(page?{page}:{})});while(this.items.size>160)this.items.delete(this.items.keys().next().value);}
  async browse(options){const {discoverCatalog}=await import('./catalog-discovery.mjs');return discoverCatalog(this,options);}

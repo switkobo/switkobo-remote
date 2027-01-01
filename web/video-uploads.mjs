@@ -11,6 +11,10 @@ export class VideoUploads {
   fs.mkdirSync(this.dir,{recursive:true,mode:0o700});
   for(const name of fs.readdirSync(this.dir))if(/^[a-f0-9]{48}\.mov$/.test(name))this.remove(path.join(this.dir,name));
  }
+ forScreen(screen){
+  if(!screen)return this;
+  return screen.uploads??=Object.assign(Object.create(VideoUploads.prototype),{dir:this.dir});
+ }
  remove(file){fs.unlink(file,err=>{if(err&&err.code!=='ENOENT')setTimeout(()=>fs.unlink(file,()=>{}),2000).unref();});}
  expire(entry){
   clearTimeout(entry.timer);
@@ -53,8 +57,8 @@ export class VideoUploads {
   const remove=()=>this.remove(entry.file);
   return {title:'Device video',localFile:entry.file,subtitles:[],async buffer(){},close:remove,
    async open(_,options){
-    const {duration,height}=await inspectFile(entry.file,options.signal);
-    this.quality=height;
+    const {duration,height,avc}=await inspectFile(entry.file,options.signal);
+    this.quality=height;this.avc=avc;this.fileSize=entry.size;
     this.playlist={duration,segments:Array.from({length:Math.ceil(duration/2)},(_,i)=>({start:i*2}))};
    }};
  }

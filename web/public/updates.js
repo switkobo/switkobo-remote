@@ -1,11 +1,35 @@
 'use strict';
 (()=>{
  const build=document.querySelector('meta[name="app-build"]')?.content||'',draftKey='remote-update-draft';
- const banner=document.createElement('aside');banner.id='app-update';banner.hidden=true;banner.setAttribute('role','status');banner.setAttribute('aria-live','polite');banner.innerHTML='<span id="app-update-message">Update available</span><button id="apply-app-update" type="button">Update</button><button id="dismiss-app-update" class="icon-button" type="button" aria-label="Remind me later"><img src="/icons/x.svg" alt=""></button>';document.body.append(banner);
+ const banner=document.createElement('aside');
+ banner.id='app-update';banner.hidden=true;banner.setAttribute('aria-label','App update');
+ banner.innerHTML=`
+  <svg class="update-symbol" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+   <path d="M12 3v12m-5-5 5 5 5-5M4 15v2.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V15"/>
+  </svg>
+  <div role="status" aria-atomic="true"><strong id="app-update-message"></strong></div>
+  <button id="apply-app-update" type="button">Update</button>
+  <button id="dismiss-app-update" type="button" aria-label="Remind me later">
+   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg>
+  </button>`;
+ document.body.append(banner);
  const apply=banner.querySelector('#apply-app-update'),message=banner.querySelector('#app-update-message');let registration=null,candidate=null,dismissed=null,checking=false,applying=false,reloading=false,timer=null,sawController=Boolean(navigator.serviceWorker?.controller);
+ const dismiss=banner.querySelector('#dismiss-app-update');
+ function present(state){
+  const busy=state==='installing',failed=state==='failed';
+  banner.dataset.state=state;
+  message.textContent=busy?'Updating…':failed?'Update failed':'Update ready';
+  apply.disabled=busy;apply.hidden=busy;dismiss.disabled=busy;dismiss.hidden=busy;
+  apply.textContent=failed?'Retry':'Update';
+  banner.hidden=false;
+ }
+ function failedUpdate(){
+  applying=false;present('failed');
+  try{sessionStorage.removeItem(draftKey);}catch{}
+ }
  function position(){const host=sheet.open?sheet.querySelector('.sheet-panel'):document.body;if(banner.parentElement!==host)host.append(banner);}
  new MutationObserver(position).observe(sheet,{attributes:true,attributeFilter:['open']});sheet.addEventListener('close',position);
- function offer(next){if(!next||next.mode!=='waiting'&&next.version===build||dismissed===next.version||applying)return;candidate=next;position();message.textContent='Update available';apply.textContent='Update';apply.disabled=false;banner.hidden=false;}
+ function offer(next){if(!next||next.mode!=='waiting'&&next.version===build||dismissed===next.version||applying)return;const same=candidate?.version===next.version;candidate=next;position();if(!same||banner.hidden)present('ready');}
  function workerBuild(worker){return new Promise(resolve=>{if(!worker){resolve(null);return;}const channel=new MessageChannel(),timeout=setTimeout(()=>{channel.port1.close();resolve(null);},2000);channel.port1.onmessage=event=>{clearTimeout(timeout);channel.port1.close();resolve(/^[a-f0-9]{12}$/.test(event.data?.version||'')?event.data.version:null);};try{worker.postMessage({type:'GET_BUILD'},[channel.port2]);}catch{clearTimeout(timeout);channel.port1.close();resolve(null);}});}
  async function inspectWaiting(){const worker=registration?.waiting;if(worker){const version=await workerBuild(worker);if(worker.state==='installed')offer({mode:'waiting',worker,version:version||'waiting'});}}
  function observeWorker(worker){if(!worker)return;worker.addEventListener('statechange',()=>{if(worker.state==='installed')setTimeout(()=>void inspectWaiting(),0);});}
@@ -14,8 +38,8 @@
 
  function rememberDraft(){const state={at:Date.now(),settings:view==='settings'};if(sheet.open&&sheetKind==='cast'){state.cast=true;state.screen=castScreen;state.query=String(catalogUI.draft||catalogUI.selected?.title||'').slice(0,100);state.searched=catalogUI.searched;state.libraryView=['search','discover','history'].includes(libraryUI.page)?libraryUI.page:'search';}try{sessionStorage.setItem(draftKey,JSON.stringify(state));}catch{}}
  function reload(){if(reloading)return;reloading=true;clearTimeout(timer);location.reload();}
- async function install(){if(applying)return;if(inFlight||document.querySelector('#sheet-body [data-busy="true"]')){notify('Wait for the current action to finish, then update.');return;}const next=registration?.waiting?{mode:'waiting',worker:registration.waiting}:candidate;if(!next)return;applying=true;apply.disabled=true;apply.textContent='Updating…';message.textContent='Loading the new version';rememberDraft();if(next.mode==='reload'||next.worker?.state==='activated'){reload();return;}try{next.worker.postMessage({type:'APPLY_UPDATE'});timer=setTimeout(()=>{if(next.worker.state==='activated'){reload();return;}applying=false;apply.disabled=false;apply.textContent='Try again';message.textContent='Update could not finish';try{sessionStorage.removeItem(draftKey);}catch{}},10000);}catch{applying=false;apply.disabled=false;apply.textContent='Try again';message.textContent='Update could not finish';}}
- apply.onclick=()=>{if(sheet.open)requestClose(()=>{void install();});else void install();};banner.querySelector('#dismiss-app-update').onclick=()=>{dismissed=candidate?.version;banner.hidden=true;};
+ async function install(){if(applying)return;if(inFlight||document.querySelector('#sheet-body [data-busy="true"]')){notify('Wait for the current action to finish, then update.');return;}const next=registration?.waiting?{mode:'waiting',worker:registration.waiting}:candidate;if(!next)return;applying=true;present('installing');rememberDraft();if(next.mode==='reload'||next.worker?.state==='activated'){reload();return;}try{next.worker.postMessage({type:'APPLY_UPDATE'});timer=setTimeout(()=>{if(next.worker.state==='activated'){reload();return;}failedUpdate();},10000);}catch{failedUpdate();}}
+ apply.onclick=()=>{if(sheet.open)requestClose(()=>{void install();});else void install();};dismiss.onclick=()=>{if(applying)return;dismissed=candidate?.version;banner.hidden=true;};
  navigator.serviceWorker?.addEventListener('controllerchange',()=>{if(applying){reload();return;}if(sawController)void check();sawController=true;});
  Promise.resolve(window.remoteUpdateRegistration).then(reg=>{attachRegistration(reg);void check();});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){dismissed=null;void check();}});window.addEventListener('pageshow',()=>void check());window.addEventListener('online',()=>void check());setInterval(()=>void check(),60000);

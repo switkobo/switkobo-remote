@@ -1,6 +1,8 @@
+param([string]$OutputPath)
 $ErrorActionPreference='Stop'
 $fx="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
 $out=Join-Path $PSScriptRoot '..\deliverables\Switkobo Manager.exe'
+if($OutputPath){$out=[IO.Path]::GetFullPath($OutputPath)}
 Push-Location $PSScriptRoot
 try {
     # Render the actual WPF brand mark at Windows shell and high-DPI sizes.
@@ -37,6 +39,6 @@ try {
     } finally {$writer.Dispose()}
     node build-qr.cjs ..\deliverables\local-qr.cjs
     if($LASTEXITCODE){throw 'QR build failed'}
-    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:..\deliverables\manager.ico /resource:Main.xaml,Main.xaml /resource:..\deliverables\local-qr.cjs,local-qr.cjs /resource:bundle.cjs,bundle.cjs /resource:..\web\scripts\pwa-assets.mjs,pwa-assets.mjs "/out:$out" "/r:$fx\WPF\PresentationCore.dll" "/r:$fx\WPF\PresentationFramework.dll" "/r:$fx\WPF\WindowsBase.dll" /r:System.Xaml.dll /r:System.Security.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll Manager.cs Wireless.cs
+    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:..\deliverables\manager.ico /resource:Main.xaml,Main.xaml /resource:..\deliverables\local-qr.cjs,local-qr.cjs /resource:bundle.cjs,bundle.cjs /resource:..\web\scripts\pwa-assets.mjs,pwa-assets.mjs "/out:$out" "/r:$fx\WPF\PresentationCore.dll" "/r:$fx\WPF\PresentationFramework.dll" "/r:$fx\WPF\WindowsBase.dll" /r:System.Xaml.dll /r:System.Security.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll Manager.cs Wireless.cs PixelViewer.cs
     if($LASTEXITCODE){throw 'Manager compile failed'}
 } finally {Pop-Location}

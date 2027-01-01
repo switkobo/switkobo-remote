@@ -48,7 +48,7 @@ test('settings persist theme and editor protects unsaved changes',async({page})=
  await page.reload();
  await expect(page.locator('html')).toHaveAttribute('data-theme','light');
  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content','#f4f4f4');
- await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute('content','black-translucent');
+ await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute('content','default');
  expect(await page.locator('html').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(244, 244, 244)');
  await page.getByRole('button',{name:'Samsung Q65B',exact:true}).click();
  await page.getByRole('button',{name:'Edit saved TV details'}).click();
@@ -206,19 +206,17 @@ test('TV header stays visible while the middle controls scroll',async({page,requ
  const scroller=page.locator('.remote-scroll');
  const header=page.locator('.device-header');
  const before={header:await header.boundingBox()};
- const views=page.getByRole('navigation',{name:'Main views'});
- const nav=await views.boundingBox();
- expect(nav.y).toBeGreaterThanOrEqual(0);
- expect(nav.y).toBeLessThan(16);
- expect(before.header.y).toBeGreaterThanOrEqual(nav.y+nav.height-1);
- expect(before.header.y-nav.y-nav.height).toBeLessThan(16);
+ await expect(page.locator('.experience')).toHaveCount(0);
+ expect(before.header.y).toBeLessThan(20);
+ const apps=await page.locator('#quick-apps').boundingBox();
+ expect((await page.locator('#play-on-tv').boundingBox()).y).toBeGreaterThanOrEqual(apps.y+apps.height);
  expect(await scroller.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
  await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
  await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
  await page.mouse.move(before.header.x+before.header.width/2,before.header.y+before.header.height/2);
  if(!testInfo.project.use.isMobile)await page.mouse.wheel(0,-500);
  await page.evaluate(()=>window.scrollTo(0,200));
- expect(await views.boundingBox()).toEqual(nav);
+
  expect(await header.boundingBox()).toEqual(before.header);
  expect(await page.evaluate(()=>scrollY===0&&document.documentElement.scrollHeight<=innerHeight)).toBe(true);
  await expect(page.getByRole('button',{name:'Volume down',exact:true})).toBeInViewport();
@@ -401,7 +399,10 @@ test('TV picker discovers, guides approval, cancels and confirms only a real con
  await page.screenshot({path:'test-results/'+testInfo.project.name+'-tv-pairing.png',animations:'disabled',scale:'css'});
  await page.getByRole('button',{name:'Cancel connection'}).click();
  await expect(page.getByRole('button',{name:'Try again',exact:true})).toBeVisible();
+ const reconnect=page.waitForResponse(r=>r.url().endsWith('/api/connect')&&r.request().method()==='POST');
  await page.getByRole('button',{name:'Try again',exact:true}).click();
+ expect((await reconnect).ok()).toBe(true);
+ await expect(page.locator('#pairing-title')).toHaveText('Check your TV');
  await request.get('/__test/online');
  await expect(page.locator('#pairing-title')).toHaveText('You’re connected');
  await page.getByRole('button',{name:'Open remote',exact:true}).click();
@@ -425,7 +426,7 @@ test('TV discovery empty, error and dismissed results leave manual recovery avai
 
 test('first TV setup searches automatically and keeps the manual form secondary',async({page,request})=>{
  await request.get('/__test/unconfigured');await page.reload();
- await page.getByRole('button',{name:'Connect a TV',exact:true}).click();
+ await page.getByRole('button',{name:'Connect',exact:true}).click();
  await expect(page.getByRole('button',{name:/Living room/})).toBeVisible();
  await expect(page.getByLabel('TV IP address',{exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:/Living room/}).click();

@@ -35,7 +35,7 @@ test('TV commands are sent while visual feedback is still running',async({page,r
 });
 test('reduced motion settles immediately and retains picker, focus and close behavior',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});await page.locator('#play-on-tv').click();await choose(page,'Search in','movy');await expect(page.locator('#catalog-source')).toHaveValue('movy');expect(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
- await page.locator('#cinema-remote').click();await expect(page.locator('#sheet')).not.toBeVisible();await expect(page.locator('#play-on-tv')).toBeFocused();
+ await page.locator('#close-sheet').click();await expect(page.locator('#sheet')).not.toBeVisible();await expect(page.locator('#play-on-tv')).toBeFocused();
  await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#play-on-tv').click();await page.evaluate(()=>dismissSheet());await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('#sheet')).not.toBeVisible();await expect(page.locator('.picker-popup')).toHaveCount(0);
 });
 
@@ -48,7 +48,7 @@ test('movie navigation animates stable content surfaces through preview, saved-t
  let before=await page.evaluate(()=>window.__motionEvents.length);await page.locator('#library-remove').click();await expect(page.locator('#library-remove-confirm')).toBeVisible();await finish();if(direct)expect(await page.evaluate(()=>window.__motionEvents.length)).toBe(before);else expect(await page.evaluate(()=>window.__motionEvents.length)).toBeGreaterThan(before);
  await page.locator('#library-cancel').click();await expect(page.locator('#library-remove')).toBeFocused();await finish();
  await page.locator('#movie-view-search').click();await expect.poll(()=>page.locator('.library-outgoing').count()).toBe(0);await page.locator('#movie-search').fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await finish();
- await page.locator('#cinema-back').click();await finish();await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await finish();
+ await page.locator('#cinema-back').click();await finish();await page.locator('#catalog-paste').click();await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await page.locator('#cinema-back').click();await finish();
  before=await page.evaluate(()=>window.__motionEvents.filter(e=>e.name==='content-change').length);await page.evaluate(()=>poll());expect(await page.evaluate(()=>window.__motionEvents.filter(e=>e.name==='content-change').length)).toBe(before);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 

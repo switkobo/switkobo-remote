@@ -3,6 +3,14 @@ test.use({serviceWorkers:'block'});
 test.beforeEach(async({page,request})=>{await page.emulateMedia({reducedMotion:'reduce'});await request.get('/__test/reset');await request.get('/__test/history');await page.goto('/#access='+'a'.repeat(64));await expect(page.locator('#connection-label')).toHaveText('Connected on your network');await page.locator('#play-on-tv').click();await expect(page.locator('#continue-watching')).toContainText('Interstellar');});
 const nav=(page,name)=>page.getByRole('navigation',{name:'Movie views'}).getByRole('button',{name,exact:true});
 async function openDiscovery(page){if(!await page.locator('#movie-view-discover').isVisible())await nav(page,'Browse').click();await page.locator('#movie-view-discover').click();}
+test('Data Saver applies to Continue watching without losing the resume point',async({page})=>{
+ await page.evaluate(()=>localStorage.setItem('remote-data-saver','1'));
+ await page.reload();await page.locator('#play-on-tv').click();
+ await page.locator('#continue-watching [data-history-key="movie:157336"]').click();
+ const start=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));
+ await page.locator('#library-resume').click();
+ expect((await start).postDataJSON()).toEqual({libraryKey:'movie:157336',restart:false,quality:'saver'});
+});
 test('Continue watching preserves episode identity and resumes the saved movie position',async({page,request})=>{await expect(page.locator('#continue-watching')).toContainText('Season 2, Episode 2');await page.locator('#continue-watching [data-history-key="movie:157336"]').click();await expect(page.locator('#library-resume')).toHaveText('Resume 21:00');const start=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'),{timeout:10000});await page.locator('#library-resume').click();expect((await start).postDataJSON()).toEqual({libraryKey:'movie:157336',restart:false});await expect(page.locator('#cast-elapsed')).toHaveText('21:00');expect((await(await request.get('/__test/starts')).json())[0].url).toBe('https://cinejoy.pk/watch/movie/157336');});
 test('a searched title offers its saved checkpoint and explicit Start over',async({page})=>{await page.getByLabel('Title',{exact:true}).fill('Interstellar');await page.locator('#movie-search-submit').click();await page.locator('#movie-result-157336').click();await expect(page.locator('#movie-play')).toHaveText('Resume 21:00');await expect(page.locator('#movie-start-over')).toBeVisible();const start=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));await page.locator('#movie-start-over').click();expect((await start).postDataJSON()).toMatchObject({restart:true,media:{id:'157336',type:'movie'}});await expect(page.locator('#cast-elapsed')).toHaveText('0:00');});
 test('history marks watched, removes a title with confirmation and clears saved positions only after confirmation',async({page})=>{await nav(page,'History').click();await page.locator('.watch-history [data-history-key="movie:157336"]').click();await page.locator('#library-mark-watched').click();await expect(page.locator('#library-resume')).toHaveText('Watch again');await page.locator('#library-remove').click();await page.locator('#library-cancel').click();await expect(page.locator('#library-resume')).toBeVisible();await page.locator('#library-remove').click();await page.locator('#library-remove-confirm').click();await expect(page.locator('.watch-history [data-history-key="movie:157336"]')).toHaveCount(0);await page.locator('#library-clear').click();await page.locator('#library-cancel').click();await expect(page.locator('.watch-history [data-history-key]')).toHaveCount(1);await page.locator('#library-clear').click();await page.locator('#library-clear-confirm').click();await expect(page.locator('#sheet-body')).toContainText('Movies and episodes you play here will appear');await page.reload();await page.locator('#play-on-tv').click();await nav(page,'History').click();await expect(page.locator('.watch-row')).toHaveCount(0);});
@@ -36,7 +44,7 @@ test('swiping tabs follows their order, preserves the search draft and never sta
  await swipeMovieView(page);await expect(nav(page,'History')).toHaveAttribute('aria-current','page');await expect.poll(()=>page.locator('.library-outgoing').count()).toBe(0);
  await swipeMovieView(page);await expect(nav(page,'Data usage')).toHaveAttribute('aria-current','page');
  await page.emulateMedia({reducedMotion:'reduce'});await swipeMovieView(page,{dx:140});await expect(nav(page,'History')).toHaveAttribute('aria-current','page');await swipeMovieView(page,{dx:140});await expect(nav(page,'Search')).toHaveAttribute('aria-current','page');await expect(page.locator('#movie-search')).toHaveValue('My unfinished search');
- expect(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);expect(await(await request.get('/__test/starts')).json()).toEqual([]);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
+ await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);expect(await(await request.get('/__test/starts')).json()).toEqual([]);expect(await(await request.get('/__test/commands')).json()).toEqual([]);
 });
 test('tab swipes leave vertical scrolling, controls, poster rails and cancelled gestures alone',async({page})=>{
  for(const gesture of [{dx:10},{dx:40},{dx:-30,dy:140},{cancel:true},{multi:true},{selector:'#movie-search'},{selector:'#catalog-source-picker'}]){await swipeMovieView(page,gesture);await expect(nav(page,'Browse')).toHaveAttribute('aria-current','page');}
@@ -129,8 +137,7 @@ test('data usage compares servers, switches periods and handles empty days',asyn
    const total=bytes?{...row,bytes}:{bytes:0,reads:0};
    await route.fulfill({json:{selected,periods,since:'2026-07-03',warning:'',total,servers:bytes?{movy:{...row,bytes:bytes*.75},shuttletv:{...row,bytes:bytes*.25}}:{}}});
  });
- await page.locator('#movie-view-history').click();
- await page.locator('.usage-log>summary').click();
+ await nav(page,'Data usage').click();
  const usage=page.locator('.usage-results');
  await expect(usage).toContainText('420.0 MB');
  await usage.locator('[data-server="movy"] summary').click();

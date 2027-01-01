@@ -5,6 +5,17 @@ test.beforeEach(async({page,request})=>{await request.get('/__test/reset');await
 async function search(page,query='Interstellar'){await page.getByLabel('Title',{exact:true}).fill(query);await page.locator('#movie-search-submit').click();}
 async function preview(page){await search(page);await page.locator('#movie-result-157336').click();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');}
 
+test('Data Saver sticks across visits and passes the preference to playback',async({page})=>{
+ await preview(page);
+ await page.locator('#movie-preview-quality-picker').click();
+ await page.getByRole('option',{name:/Data Saver/}).click();
+ await page.reload();await page.locator('#play-on-tv').click();await preview(page);
+ await expect(page.locator('#movie-preview-quality')).toHaveValue('saver');
+ const start=page.waitForRequest(r=>r.url().endsWith('/api/cast/start'));
+ await page.locator('#movie-play').click();
+ expect((await start).postDataJSON().quality).toBe('saver');
+});
+
 test('tapping the search icon focuses the editable field and native typing can submit a title',async({page,request})=>{
  const icon=page.locator('.movie-search-field > img'),box=await icon.boundingBox();if(test.info().project.name.includes('desktop'))await page.mouse.click(box.x+box.width/2,box.y+box.height/2);else await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
  await expect(page.locator('#movie-search')).toBeFocused();await page.keyboard.type('Interstellar');await expect(page.locator('#movie-search')).toHaveValue('Interstellar');await page.keyboard.press('Enter');await expect(page.locator('#movie-result-157336')).toBeVisible();expect(await(await request.get('/__test/commands')).json()).toEqual([]);
@@ -33,8 +44,8 @@ test('title search previews real-shaped metadata without sending anything to the
  await page.locator('#movie-result-157336').click();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');await expect(page.getByRole('heading',{name:'Interstellar',exact:true})).toBeVisible();
  expect(await(await request.get('/__test/commands')).json()).toEqual([]);
  await page.locator('#cinema-back').click();await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Interstellar');await expect(page.locator('#movie-result-157336')).toBeFocused();
- await page.locator('#cinema-remote').click();await page.locator('#play-on-tv').click();await expect(page.locator('.movie-result')).toHaveCount(2);
- await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await expect(page.locator('.movie-result')).toHaveCount(2);
+ await page.locator('#close-sheet').click();await page.locator('#play-on-tv').click();await expect(page.locator('.movie-result')).toHaveCount(2);
+ await page.locator('#catalog-paste').click();await page.locator('#device-file').setInputFiles({name:'test.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(24)});await expect(page.locator('#file-confirm')).toBeVisible();await page.locator('#choose-video').click();await page.locator('#cinema-back').click();await expect(page.locator('.movie-result')).toHaveCount(2);
 });
 test('play uses the chosen source and quality; browsing preserves playback until replacement confirmation',async({page,request,browserName})=>{
  test.slow(browserName==='webkit','Multiple sequential remote actions and picker changes on mobile WebKit');
@@ -58,7 +69,7 @@ test('empty results, source failures and asynchronous playback failures offer re
 test('late searches cannot replace newer results or reopen a dismissed sheet',async({page})=>{
  await page.route('**/api/catalog/search',async route=>{const q=route.request().postDataJSON().query;if(q==='slow')await new Promise(r=>setTimeout(r,900));await route.fulfill({json:{query:q,results:[{id:q==='slow'?'1':'2',title:q,year:'2020',poster:false}]}});});
  await search(page,'slow');await search(page,'latest');await expect(page.locator('.movie-result')).toContainText('latest');await page.waitForTimeout(1100);await expect(page.locator('.movie-result')).toContainText('latest');
- await search(page,'slow');await page.locator('#cinema-remote').click();await page.waitForTimeout(1100);await expect(page.locator('#sheet')).not.toBeVisible();
+ await search(page,'slow');await page.locator('#close-sheet').click();await page.waitForTimeout(1100);await expect(page.locator('#sheet')).not.toBeVisible();
 });
 test('search and preview fit narrow screens, both themes and keyboard dismissal',async({page})=>{
  await page.setViewportSize({width:320,height:640});await search(page);await page.locator('#movie-result-529107').click();await expect(page.locator('#movie-synopsis')).toContainText('team of explorers');
@@ -72,8 +83,8 @@ test('a rejected start retains the preview and can be retried without treating t
  await choose(page,'Play using','movy');await page.locator('#movie-play').click();await expect(page.locator('#cast-title')).toHaveText('Interstellar');expect(attempts).toBe(2);
 });
 
-for(const [provider,url] of [['dulo','https://dulo.foo/watch/movie/157336'],['fourmovie','https://4movie.in/movie/157336']]){
- test(provider+' is available for manual movie playback only',async({page})=>{
+for(const [provider,url] of [['bikiniflix','https://bikiniflix.xyz/watch/movie/157336'],['dulo','https://dulo.foo/watch/movie/157336'],['fourmovie','https://4movie.in/movie/157336']]){
+ test(provider+' is a manual movie option separate from catalogue search',async({page})=>{
   await expect(page.locator('#catalog-source option[value="'+provider+'"]')).toHaveCount(0);
   await preview(page);
   await choose(page,'Play using',provider);

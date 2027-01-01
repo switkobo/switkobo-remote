@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import {spawn,spawnSync,execFileSync} from 'node:child_process';
 import {publish,receive,release,verifyLive} from './deploy.mjs';
+import {readings} from './health.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
@@ -9,7 +10,14 @@ import {isIPv4} from 'node:net';
 process.chdir(fileURLToPath(new URL('../',import.meta.url)));
 const read=file=>fs.readFileSync(file,'utf8');
 const action=process.env.SSH_ORIGINAL_COMMAND;
-const allowed=['status','logs','start','stop','restart','backup','qr','deploy','rollback'];
+if(action==='pixel-control'){
+  try{
+    const {servePixel}=await import('./pixel-control.mjs');
+    await servePixel(process.stdin,process.stdout);
+  }catch{process.exit(1);}
+  process.exit(0);
+}
+const allowed=['wireless','status','logs','start','stop','restart','backup','qr','deploy','rollback'];
 if(!allowed.includes(action))process.exit(64);
 if(['start','stop','restart','deploy','rollback'].includes(action)&&process.argv[2]!=='locked'){
   // Close the lock descriptor before spawning the persistent server.
@@ -57,8 +65,9 @@ function logs(){
 async function status(){
   const remote=await api('state').catch(()=>null);
   const proc=server();
-  let battery={};
+  let battery=null;
   try{battery=JSON.parse(execFileSync('termux-battery-status',[],{timeout:3500,stdio:['ignore','pipe','ignore']}));}catch{}
+  const sysfs=name=>read('/sys/class/power_supply/battery/'+name);
   let age=null;
   try{
     const last=read('recovery.log').trim().split('\n').reverse().find(l=>l.endsWith('Started remote '+proc.pid));
@@ -67,7 +76,7 @@ async function status(){
   return {service:remote?'Running':proc?'Unresponsive':'Stopped',version:JSON.parse(read('app/public/app-version.json')).version,
     release:release(),previous:release('manager/previous'),
     tv:remote?.profile?.name,connection:remote?.state,uptime:Math.floor(os.uptime()),age,rss:proc?.rss,pid:proc?.pid,
-    battery:battery.percentage,temp:battery.temperature,health:battery.health,power:battery.status,
+    ...readings(battery,sysfs),
     free:Math.round(os.freemem()/1048576),total:Math.round(os.totalmem()/1048576)};
 }
 async function stop(recovery=false){
@@ -90,11 +99,15 @@ async function start(){
   throw Error('The remote did not become ready.');
 }
 async function run(){
+  if(action==='wireless'){
+    const {wirelessPort}=await import('./wireless.mjs');
+    return {port:await wirelessPort(process.env.SSH_CONNECTION?.trim().split(/\s+/)[2])};
+  }
   if(action==='deploy'||action==='rollback'){
     const upload=action==='deploy'?await receive():null;
     const result=await publish(upload,{start,stop,verify:v=>verifyLive(v,api,server),before:async()=>{
       const state=await api('state');
-      if(['loading','buffering','playing','paused'].includes(state.cast?.state)||state.cast?.busy)throw Error('Stop video playback before deploying.');
+      if(state.playbackActive||['loading','buffering','playing','paused'].includes(state.cast?.state)||state.cast?.busy)throw Error('Stop video playback before deploying.');
     }});
     return {...await status(),result};
   }

@@ -4,7 +4,7 @@ function installVolumeHold(){
  const selector='.volume-rocker button[data-key="VOLUP"],.volume-rocker button[data-key="VOLDOWN"],#cast-volume-up,#cast-volume-down';
  let contact=null;
  const control=target=>target?.closest?.(selector);
- const available=button=>Boolean(button?.isConnected&&!button.disabled&&!button.closest('fieldset:disabled')&&tvEnabled()&&!document.hidden&&button.getClientRects().length&&(button.closest('.volume-rocker')?view==='remote'&&!sheet.open:sheet.open&&sheetKind==='cast'&&castScreen==='player'));
+ const available=button=>Boolean(button?.isConnected&&!button.disabled&&!button.closest('fieldset:disabled')&&mediaEnabled()&&!document.hidden&&button.getClientRects().length&&(button.closest('.volume-rocker')?view==='remote'&&!sheet.open:sheet.open&&sheetKind==='cast'&&castScreen==='player'));
  const enabled=()=>available(contact?.button);
  function stop(){
   const old=contact;contact=null;repeater.end();

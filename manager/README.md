@@ -4,6 +4,21 @@ Open **Switkobo Manager** on the Windows desktop. Use **switkobo.local** on the 
 
 The dashboard refreshes once a minute while visible. **Refresh** requests a fresh reading. Server memory is the Node remote's resident memory. Server uptime starts with the current Node process. Device uptime starts at Android boot. The TV's connection is separate from the server state.
 
+## Pixel health
+
+The sidebar shows the battery level, the power state (Charging, On battery, Full or Not charging), the battery temperature and the health Android reports. The Pixel reads them from termux-battery-status and falls back, value by value, to the kernel battery files under /sys/class/power_supply/battery where Android lets Termux read them. A value neither source can supply, or one outside a plausible range, shows as **Not available**.
+
+A written warning appears under the readings and in Activity when:
+
+- the battery is at 40 °C or above (running hot)
+- the battery is at 45 °C or above (very hot, stop playback and let it cool)
+- the battery is at 20% or below and the Pixel is on battery or not charging
+- Android reports battery health other than good
+
+The limits are set once, in `limits` in manager/health.mjs, and the Pixel decides which warnings apply. The readings are part of the existing status reply. No command was added and none takes arguments.
+
+For an existing paired Pixel, unlock the device, leave Termux at an idle prompt and run `manager/update-wireless.ps1` over authorized USB debugging. This installs the health and wireless modules before replacing the management script. A normal web deployment leaves the management service unchanged.
+
 ## Service controls
 
 - **Pixel QR** opens Pixel Control on an iPhone on the same Wi-Fi. The manager generates it locally from the saved mobile admin key, even when wireless debugging is unavailable. The wireless debugging prompt also offers this code. Keep it private. It grants phone and server access and hides after 90 seconds without revoking access.
@@ -27,7 +42,7 @@ If Wi-Fi drops during a deployment, reconnect and refresh to see which release i
 
 ## Administration
 
-Windows OpenSSH uses a dedicated private key named manager and a pinned hosts file under %LOCALAPPDATA%\SwitkoboManager. Do not share that directory. The Pixel's SSH listener is on TCP 48767 and uses a dedicated authorized key, a forced command, no password authentication, no terminal and no forwarding. Keep this port off public networks. No router configuration is required. The manager does not use wireless ADB.
+Windows OpenSSH uses a dedicated private key named manager and a pinned hosts file under %LOCALAPPDATA%\SwitkoboManager. Do not share that directory. The Pixel's SSH listener is on TCP 48767 and uses a dedicated authorized key, a forced command, no password authentication, no terminal and no forwarding. Keep this port off public networks. No router configuration is required. Server management uses SSH. Control Pixel uses paired wireless ADB and can fall back to the matching USB device on ADB server 5039 or 5037. If debugging is off, enable it on the Pixel and choose Retry to discover the port.
 
 The Pixel's ~/pixel-tv/start.sh calls manager/ensure.sh before the remote starts. SSH uses its own process. If it is unavailable, run bash ~/pixel-tv/manager/ensure.sh inside Termux. If SSH reports a host key mismatch, verify the device over USB. Do not bypass host checking.
 
@@ -39,11 +54,21 @@ Run manager/build.ps1 on 64-bit Windows with .NET Framework 4.8 and Windows Open
 
 ## Control Pixel
 
-Choose **Control Pixel** to open scrcpy on the same trusted Wi-Fi. The window accepts mouse and keyboard input. Closing it leaves the Node server running. The session requests screen-off mode, disables audio and limits video to 1280 pixels and 30 fps.
+Choose **Control Pixel** to open the built-in viewer on the same trusted Wi-Fi. Manager uses its pinned SSH connection and the existing Switkobo Pixel Control accessibility service. No USB cable, debugging port or Windows copy of the mobile admin key is required. The Pixel must already have the Android service, its mobile certificate pairing and the updated manager handler installed. Only pair trusted administrators. A paired manager can see and interact with the screen.
+
+Click to tap, hold for a long press, drag to swipe or use the mouse wheel to scroll. Use the Android keyboard for text. The viewer requests still frames while visible. Protected screens may be blank and Android may require a local unlock. **Wake** wakes the display. Close the window or press Escape to end control without stopping TV Remote.
+
+### Optional debugging fallback
+
+If the viewer cannot connect, choose **Use USB or wireless debugging** to open scrcpy. This fallback supports desktop keyboard input and smoother video. It requires Android debugging authorization.
 
 The manager uses the portable scrcpy distribution in %LOCALAPPDATA%\SwitkoboManager\scrcpy and a separate local ADB service on port 5039. The adjacent pixel-serial file holds the expected Android serial. The manager checks it before starting scrcpy. The pixel-port file stores the last successful wireless debugging port. Android must authorize this PC.
 
-If Android changes the port and mDNS discovery misses it, use USB scrcpy to open Developer options → Wireless debugging. Enable it on your trusted network if needed. Enter the port from **IP address & Port** in the dashboard prompt. Keep the pairing code private. The dashboard first tries the saved port, then requests the Pixel's Android TLS service directly and checks ADB discovery. It verifies the serial before opening scrcpy.
+For scrcpy, Manager requests the current Android wireless debugging port over the paired SSH connection. The Pixel reads Android’s TLS port or checks the local debugging announcement. Windows checks the serial before opening the screen. The port is never included in the TV remote API, dashboard QR or backups.
+
+If reporting is unavailable, Manager tries the last working port, a direct discovery request and ADB discovery. If all fail, check that Wireless debugging is enabled on the trusted Wi-Fi and enter the port from **IP address & port**. Keep the pairing code private. Port reporting cannot enable debugging, approve a new network or restore revoked authorization.
+
+For an older installation, rebuild Manager and run `./manager/update-wireless.ps1 -Port 12345` once from PowerShell with the current debugging port, or omit the port with authorized USB. Unlock the paired Pixel and leave Termux at an empty shell prompt. The script transfers the manager files over ADB, verifies the archive and replaces the SSH command handler without restarting TV Remote. Verify with **Control Pixel**. The previous handler remains in `~/pixel-tv/manager/control.mjs.before-wireless`.
 
 ### After a Pixel restart
 

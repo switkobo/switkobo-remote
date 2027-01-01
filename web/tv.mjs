@@ -63,6 +63,7 @@ export class SamsungTV {
   }
   cancelRetry() { clearTimeout(this.retryTimer); this.retryTimer = null; this.reconnectAt = null; }
   disconnect(message = '') {
+    this.pinMismatch=false;
     this.fastUntil = 0;
     this.connectionWanted = false; this.cancelRetry(); this.retryCount = 0;
     this.closeTransport(message);
@@ -105,7 +106,7 @@ export class SamsungTV {
     const profile = this.store.data.profile;
     if (!profile) throw new RemoteError('Save your TV’s address first.');
     localAddress(profile.address);
-    this.cancelRetry(); this.closeTransport(); this.connectionWanted = true; this.automaticAttempt = automatic;
+    this.pinMismatch=false;this.cancelRetry(); this.closeTransport(); this.connectionWanted = true; this.automaticAttempt = automatic;
     if (!automatic) this.retryCount = 0;
     this.apps = []; this.appStatus = 'unknown'; this.state = 'connecting';
     this.message = this.hasSavedPairing() ? 'Connecting to your saved TV…' : 'Select Allow on your TV if a permission prompt appears.';
@@ -157,6 +158,7 @@ export class SamsungTV {
     socket.on('pong', () => { if (generation === this.generation) { clearTimeout(this.pongDeadline); this.pongDeadline = null; } });
     socket.on('error', error => {
       if (generation !== this.generation) return;
+      this.pinMismatch=error.code==='CERT_CHANGED';
       this.fail(error.code === 'CERT_CHANGED' ? error.message : 'Could not reach the TV. Check its address and power, and keep the PC and TV on the same home network. A VPN or guest network may block local connections.',error.code !== 'CERT_CHANGED');
     });
     socket.on('close', () => {

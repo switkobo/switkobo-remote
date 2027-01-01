@@ -14,7 +14,11 @@ async function mock(page,{installed=true,permission='default'}={}){
   Object.defineProperty(navigator.serviceWorker,'register',{configurable:true,value:async()=>registration});Object.defineProperty(navigator.serviceWorker,'getRegistration',{configurable:true,value:async()=>registration});
  },{fixture,installed,permission});
 }
-async function open(page){await page.locator('#header-settings').click();await page.locator('#update-notifications').click();}
+async function open(page){await page.locator('#header-settings').click();await page.locator('#update-notifications').click();
+ await page.locator('#toggle-update-notifications').evaluate(async el=>{
+  for(let node=el;node;node=node.parentElement)await Promise.allSettled(node.getAnimations().filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished));
+ });
+}
 test.beforeEach(async({request})=>{await request.get('/__test/reset');});
 async function launch(page,options){await mock(page,options);await page.goto('/#access='+'a'.repeat(64));await expect(page.locator('#connection-label')).toHaveText('Connected on your network');}
 
@@ -41,4 +45,22 @@ test('iPhone browser explains Home Screen setup without requesting permission',a
 
 test('unsupported notifications retain in-app updates and explain the fallback',async({page})=>{
  await launch(page);await page.evaluate(()=>{delete window.Notification;});await open(page);await expect(page.locator('#update-notification-help')).toContainText('in-app Update prompt still works');await expect(page.locator('#toggle-update-notifications')).toBeDisabled();expect(await page.evaluate(()=>typeof window.checkForAppUpdate)).toBe('function');
+});
+
+test('new episode alerts are a separate per-device switch that the PC keeps and enforces',async({page,request})=>{
+ const events=async()=>(await(await request.get('/__test/push-events')).json()).events,aired=n=>request.get('/__test/episode-aired?e='+n),alerts=page.getByRole('switch',{name:/New episodes/});
+ const saved=await request.post('/api/library/profile',{headers:{Authorization:'Bearer '+'a'.repeat(64)},data:{action:'save',item:{id:'1396',source:'aether',type:'tv',title:'Breaking Bad'}}});expect(saved.ok()).toBe(true);
+ await launch(page);await open(page);await expect(page.locator('#toggle-update-notifications')).toBeEnabled();await expect(alerts).toBeVisible();await expect(alerts).toBeDisabled();await expect(alerts).not.toBeChecked();
+ await page.locator('#toggle-update-notifications').click();await expect(page.locator('#update-notification-state')).toHaveText('On');await expect(alerts).toBeEnabled();await expect(alerts).not.toBeChecked();
+ await aired(1);await aired(2);expect(await events()).toEqual([]);
+ await alerts.focus();await page.keyboard.press('Space');await expect(alerts).toBeChecked();await expect(page.locator('#update-notification-status')).toHaveText('New episode alerts are on for this device.');
+ await page.reload();await open(page);await expect(alerts).toBeChecked();
+ await aired(3);expect(await events()).toEqual([]);await aired(4);await aired(4);expect(await events()).toEqual([{kind:'episode',id:'1396',source:'aether',title:'Breaking Bad',season:2,episode:4,name:'Episode 4'}]);
+ await alerts.click();await expect(alerts).not.toBeChecked();await expect(page.locator('#update-notification-status')).toHaveText('New episode alerts are off for this device.');await aired(5);expect((await events()).length).toBe(1);
+ await page.locator('#toggle-update-notifications').click();await expect(page.locator('#update-notification-state')).toHaveText('Off');await expect(alerts).toBeDisabled();await expect(alerts).not.toBeChecked();expect(await(await request.get('/__test/commands')).json()).toEqual([]);
+});
+
+test('a tapped new episode alert opens the series in Cinema',async({page})=>{
+ await launch(page);await page.goto('/#title=aether-tv-1396');await page.reload();
+ await expect(page.locator('#sheet[data-kind="cast"]')).toBeVisible();await expect(page.locator('#sheet-body')).toContainText('Breaking Bad');expect(new URL(page.url()).hash).toBe('');
 });

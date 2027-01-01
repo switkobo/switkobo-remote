@@ -11,6 +11,21 @@ test('catalog inputs and posters accept only bounded titles, movie IDs and the p
  assert.equal(posterPath('https://image.tmdb.org/t/p/w500/abc-1.jpg','w342'),'/t/p/w342/abc-1.jpg');
  for(const url of ['http://image.tmdb.org/t/p/w500/a.jpg','https://image.tmdb.org.evil.test/t/p/w500/a.jpg','https://127.0.0.1/t/p/w500/a.jpg','https://x@image.tmdb.org/t/p/w500/a.jpg','https://image.tmdb.org/t/p/w500/a.jpg?secret=a','https://image.tmdb.org/t/p/w500/a.svg'])assert.equal(posterPath(url),null);
 });
+test('poster tiers cache separately and oversized originals fall back to the sharp poster',async()=>{
+ const paths=[];
+ const catalog=new MovieCatalog({fetchPoster:async path=>{
+  paths.push(path);
+  if(path.includes('/original/'))throw Error('Poster too large');
+  return {image:path};
+ }});
+ catalog.items.set('1',{id:'1',posterURL:'https://image.tmdb.org/t/p/w500/art.jpg'});
+ for(const size of ['small','medium','card','hero','large']){
+  await catalog.poster('1',size);
+ }
+ assert.deepEqual(paths,['w185','w342','w500','original','w780'].map(w=>'/t/p/'+w+'/art.jpg'));
+ await assert.rejects(catalog.poster('1','constructor'),/supported poster size/);
+ await catalog.close();
+});
 test('catalog results discard foreign links, deduplicate and bound untrusted metadata',()=>{
  const rows=[{url:'https://cinejoy.pk/movie/157336',alt:'Interstellar',text:'Interstellar\n2014',poster:'https://image.tmdb.org/t/p/w500/a.jpg'},{url:'https://cinejoy.pk/movie/157336',alt:'duplicate'},{url:'https://evil.test/movie/2',alt:'foreign'},{url:'https://cinejoy.pk/movie/2',alt:'x'.repeat(200),poster:'http://localhost/a.jpg'}];
  const items=catalogItems(rows);assert.equal(items.length,2);assert.equal(items[0].year,'2014');assert.equal(items[1].title.length,160);assert.equal(items[1].posterURL,null);
@@ -79,4 +94,18 @@ test('TMDB ratings remain bounded, require real votes and survive cached public 
  const {normalizeRating,metadataItems}=await import('../catalog.mjs'),rating={source:'tmdb',value:8.64,votes:12345};assert.deepEqual(normalizeRating(rating),rating);
  for(const r of [null,{}, {...rating,source:'imdb'},{...rating,value:NaN},{...rating,value:Infinity},{...rating,value:-1},{...rating,value:0},{...rating,value:10.1},{...rating,value:'8.6'},{...rating,votes:0},{...rating,votes:1.5},{...rating,votes:1000000001}])assert.equal(normalizeRating(r),null);
  const c=new MovieCatalog(),item=metadataItems([{id:157336,media_type:'movie',title:'Interstellar',vote_average:8.64,vote_count:12345}],'cinejoy')[0];assert.deepEqual(item.rating,rating);item.rating.cookie='private';c.items.set(item.key,item);c.searches.set('cinejoy:all:interstellar',{ids:[item.key],expires:Date.now()+10000});c.session=()=>{throw Error('Ratings must not visit another page');};const result=(await c.search('Interstellar')).results[0];assert.deepEqual(result.rating,rating);assert.equal(result.rating.cookie,undefined);assert.equal(metadataItems([{id:1,media_type:'tv',name:'Unrated',vote_average:0,vote_count:0}],'movy')[0].rating,null);await c.close();
+});
+test('artwork returns a wide TMDB backdrop only when the title matches, and the poster otherwise',async t=>{
+ const directory=mkdtempSync(path.join(os.tmpdir(),'catalog-art-')),store=new Store(directory),paths=[];
+ const catalog=new MovieCatalog({fetchPoster:async p=>{paths.push(p);return {image:'data:image/png;base64,AAAA'};}});
+ for(const [id,title] of [['157336','Interstellar'],['42','Another Film']])catalog.items.set('aether-movie-'+id,{id,source:'aether',type:'movie',title,posterURL:'https://image.tmdb.org/t/p/w500/p'+id+'.jpg'});
+ const database={get:async route=>route==='movie/157336'?{title:'Interstellar',backdrop_path:'/wide.jpg'}:{title:'Unrelated',backdrop_path:'/wrong.jpg'}};
+ const tv={snapshot:()=>({state:'connected'}),disconnect(){}},cast={snapshot:()=>({state:'idle'})};
+ const helper=createHelper({store,tv,cast,catalog,database,addresses:[]});await new Promise(r=>helper.server.listen(0,'127.0.0.1',r));const port=helper.server.address().port;helper.hosts.add('127.0.0.1:'+port);
+ t.after(async()=>{await new Promise(r=>helper.server.close(r));rmSync(directory,{recursive:true,force:true});});
+ const post=body=>fetch('http://127.0.0.1:'+port+'/api/catalog/artwork',{method:'POST',headers:{Authorization:'Bearer '+store.data.accessKey,'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
+ assert.equal((await post({id:'157336',source:'aether',type:'movie'})).wide,true);
+ assert.equal((await post({id:'42',source:'aether',type:'movie'})).wide,undefined);
+ assert.deepEqual(paths,['/t/p/w780/wide.jpg','/t/p/w780/p42.jpg']);
+ assert.throws(()=>catalog.backdrop('/../x.jpg'));assert.throws(()=>catalog.backdrop(null));
 });

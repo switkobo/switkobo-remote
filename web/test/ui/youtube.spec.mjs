@@ -66,7 +66,7 @@ test('offline and outdated helpers show the right recovery guidance',async({page
  await page.route('**/api/state',async route=>{const response=await route.fetch(),state=await response.json();delete state.youtube;await route.fulfill({response,json:state});});
  await page.evaluate(()=>{delete snapshot.youtube;});await page.getByRole('button',{name:'YouTube search',exact:true}).click();
  await expect(page.locator('#sheet-body')).toContainText('updated PC helper');await page.getByRole('button',{name:'Close sheet'}).click();
- await page.unroute('**/api/state');await page.route('**/api/state',route=>route.abort());
+ await page.unrouteAll({behavior:'wait'});await page.route('**/api/state',route=>route.abort());
  await page.evaluate(()=>{helperOnline=false;delete snapshot.youtube;render();});await page.getByRole('button',{name:'YouTube search',exact:true}).click();
  await expect(page.locator('#sheet-body')).toContainText('Keep your PC awake');
 });
