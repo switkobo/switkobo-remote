@@ -23,6 +23,7 @@ import {household} from './viewers.mjs';
 import {WatchLibrary} from './watch-library.mjs';
 import {SubtitleStore,SubtitleService} from './subtitles.mjs';
 import {UpdatePush} from './push.mjs';
+import {EpisodeAlerts} from './episode-alerts.mjs';
 import {UsageLog} from './usage-log.mjs';
 import {PlaybackJournal} from './playback-journal.mjs';import {ProviderHistory} from './provider-history.mjs';
 import {TVRemote} from './tv-router.mjs';
@@ -73,7 +74,7 @@ async function body(request,limit=16384) {
   catch { throw new RemoteError('The request must contain a JSON object.'); }
 }
 const contentTypes = {'.woff2':'font/woff2','.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.json':'application/json','.webmanifest':'application/manifest+json'};
-export function createHelper({store,uploads=null,tv = new TVRemote(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,database=null,cinema={database},library=null,subtitles=null,push=null,youtube=new YoutubeRemote(store),tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true,allowLocalName=false} = {}) {
+export function createHelper({store,uploads=null,tv = new TVRemote(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,database=null,cinema={database},library=null,subtitles=null,push=null,episodes=null,youtube=new YoutubeRemote(store),tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true,allowLocalName=false} = {}) {
   const hosts = new Set(['localhost','127.0.0.1',...addresses].map(host => host+':'+port));
   if(allowLocalName&&!tlsOptions)hosts.add(localName+':'+port);
   const rates = new Map();
@@ -97,7 +98,7 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
       }};
   }
   const transfers=uploads;
-  const state = (selected=library,id='main',player=sessions?.tv,controller) => ({...(viewers?{viewer:viewers.info(id)}:{}),screens:screens.list(controller),playbackActive:sessions?.active()||false,youtube:youtube.status(),notifications:push?{version:1}:null,subtitles:subtitles?.status()||null,installation:{secure:Boolean(tlsOptions),httpsPort:secureConfig?.port||null,...(allowLocalName&&!tlsOptions?{localName}:{})},profile:store.data.profile,shortcuts:store.data.shortcuts,paired:Boolean(store.data.pairing),autoReconnect:store.data.autoReconnect !== false,cast:player?.snapshot()||{state:'idle'},catalog:catalog?{version:3,...(cinema.database?{tmdb:{region:cinema.database.region}}:{})}:null,library:selected?.status()||null,...tv.snapshot()});
+  const state = (selected=library,id='main',player=sessions?.tv,controller) => ({...(viewers?{viewer:viewers.info(id)}:{}),screens:screens.list(controller),playbackActive:sessions?.active()||false,youtube:youtube.status(),notifications:push?{version:1,...(episodes?.available()?{episodes:true}:{})}:null,subtitles:subtitles?.status()||null,installation:{secure:Boolean(tlsOptions),httpsPort:secureConfig?.port||null,...(allowLocalName&&!tlsOptions?{localName}:{})},profile:store.data.profile,shortcuts:store.data.shortcuts,paired:Boolean(store.data.pairing),autoReconnect:store.data.autoReconnect !== false,cast:player?.snapshot()||{state:'idle'},catalog:catalog?{version:3,...(cinema.database?{tmdb:{region:cinema.database.region}}:{})}:null,library:selected?.status()||null,...tv.snapshot()});
   const protocol=tlsOptions?'https:':'http:';
   const handler=async (req,res) => {
     res.setHeader('Cache-Control','no-store');
@@ -199,6 +200,7 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
           const origin=protocol+'//'+host;
           if(url.pathname==='/api/push/subscribe')return send(res,200,push.subscribe(input.subscription,origin));
           if(url.pathname==='/api/push/unsubscribe')return send(res,200,push.remove(input.id,origin));
+          if(url.pathname==='/api/push/preferences')return send(res,200,push.prefer(input.id,origin,input));
           if(url.pathname==='/api/push/test')return send(res,200,await push.test(input.id,origin));
           throw new RemoteError('This notification action does not exist.',404);
         }
@@ -443,17 +445,19 @@ export async function start() {
     if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       setTimeout(()=>process.exit(0),5000).unref();
     }
-    closing=true;ready=false;clearInterval(networkTimer);mdns?.stop();youtube.cancel();push?.close();void cast.sessions.close();void catalog.close();helper.tv.disconnect();for(const server of servers)server.close();};
+    closing=true;ready=false;clearInterval(networkTimer);mdns?.stop();youtube.cancel();push?.close();episodes?.close();void cast.sessions.close();void catalog.close();helper.tv.disconnect();for(const server of servers)server.close();};
   const configured=databaseOptions(path.join(directory,'.env'));
   const options=configured.token?configured:databaseOptions(path.join(here,'.env'));
   const tokenFile=path.join(directory,'.env.tmdb');
   if(!options.token)options.token=databaseOptions(tokenFile).token;
   const cinema={database:options.token?new CinemaDatabase(catalog,options):null};
   if(mdns&&!cinema.database)cinema.activate=token=>activateDatabase(tokenFile,catalog,{token,region:options.region});
-  const helper=createHelper({store,uploads,port,addresses,cast,catalog,cinema,library,subtitles,push,youtube,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready,allowLocalName:Boolean(mdns)});
+  // New episode alerts read every profile's My list and stay idle without a TMDB token or during playback.
+  const episodes=push?new EpisodeAlerts(directory,{push,titles:()=>household(library)?.data.profiles.flatMap(p=>p.list)??[],database:()=>cinema.database,playing:()=>catalog.playing()}):null;
+  const helper=createHelper({store,uploads,port,addresses,cast,catalog,cinema,library,subtitles,push,episodes,youtube,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready,allowLocalName:Boolean(mdns)});
   servers.push(helper.server);
   if(secure){
-    const secureHelper=createHelper({store,uploads,tv:helper.tv,cast,catalog,cinema,port:secure.port,addresses:addresses.filter(a=>secure.addresses.includes(a)),library,subtitles,push,youtube,tlsOptions:secure.tlsOptions,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
+    const secureHelper=createHelper({store,uploads,tv:helper.tv,cast,catalog,cinema,port:secure.port,addresses:addresses.filter(a=>secure.addresses.includes(a)),library,subtitles,push,episodes,youtube,tlsOptions:secure.tlsOptions,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
     servers.push(secureHelper.server);
   }
   try{
@@ -489,7 +493,7 @@ export async function start() {
     };
     await refreshConnection(true);
     networkTimer=setInterval(()=>{void refreshConnection().catch(()=>{if(!reportedPageError){console.warn('Could not refresh the private connection page. Run Start Remote to retry.');reportedPageError=true;}});},5000);networkTimer.unref();
-    ready=true;helper.tv.resume();push?.start();
+    ready=true;helper.tv.resume();push?.start();episodes?.start();
   }catch(error){closing=true;clearInterval(networkTimer);mdns?.stop();for(const server of servers)server.close();helper.tv.disconnect();throw error;}
   console.log('TV Remote is running on port '+port+(secure?' and HTTPS '+secure.port:'')+'.');
   console.log('Open this private launcher: '+path.join(directory,'Open Remote.html'));

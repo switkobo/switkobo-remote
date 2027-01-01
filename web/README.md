@@ -101,6 +101,12 @@ Profiles are for a trusted household. Anyone with remote access can switch profi
 
 Playback sources are separate. TMDB provides metadata, never video.
 
+### New episode alerts
+
+With the TMDB catalogue configured, the helper can send a push notification when a series in any profile's **My list** gets a new episode. On each phone, open **Settings → Notifications**, enable notifications, then turn on **New episodes**. The choice is stored per device on the helper and is off until you turn it on.
+
+The helper asks TMDB about saved series about four times a day and never while something is playing. An alert goes out once the episode's air date has passed (UTC), so it can arrive some hours after a same-day release. The first check after you save a series, or after the first device opts in, only records where the series stands. Episodes older than 14 days are not announced. What has been announced is kept in `episode-alerts.json` in the helper data folder, so a restart does not repeat an alert. Tapping an alert opens the series in Cinema. TMDB air dates do not guarantee that a playback source already has the episode.
+
 ## Private data
 
 The helper stores pairing, access credentials, certificates, playback history, and logs under `%LOCALAPPDATA%\SwitkoboRemote`. `SWITKOBO_DATA_DIR` can override that path. Keep the private QR, link, environment file, and helper data out of Git and public reports.

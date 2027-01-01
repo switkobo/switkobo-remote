@@ -992,6 +992,8 @@ button[data-volume-held]{opacity:.75;transform:scale(.97);}
 #update-notification-help,.notification-status,.notification-offline-note{font-size:.8rem;line-height:1.6;margin:14px 2px 0;color:var(--muted);}
 .notification-status.is-error{color:var(--danger);}
 .notification-offline-note{margin-top:24px;}
+.notification-option{margin-top:16px;background:var(--surface);border-radius:16px;}
+.notification-option small{color:var(--muted);line-height:1.5;}
 
 
 
