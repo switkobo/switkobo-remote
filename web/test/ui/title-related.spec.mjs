@@ -86,7 +86,7 @@ test('cast and suggestions are optional, preserve the title stack and do not sta
  expect(Number((await drag(250,370))[1])).toBeGreaterThan(1);
  await page.emulateMedia({reducedMotion:'reduce'});
  // The preference can reach the page a moment after it is set.
- await page.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
+ await page.waitForFunction(()=>motionPreference.matches);
  expect(await drag(250,370)).toEqual(['','']);
  await page.emulateMedia({reducedMotion:'no-preference'});
  await row.scrollIntoViewIfNeeded();
