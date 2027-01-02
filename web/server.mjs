@@ -20,7 +20,9 @@ import {CastManager} from './cast.mjs';
 import {MovieCatalog} from './catalog.mjs';
 import {CinemaDatabase,databaseOptions,activateDatabase} from './cinema-db.mjs';
 import {household} from './viewers.mjs';
-import {WatchLibrary} from './watch-library.mjs';
+import {WatchLibrary,watchMedia} from './watch-library.mjs';
+import {KidsGuard,closedGuard} from './kids.mjs';
+import {deviceDigest} from './profile-pins.mjs';
 import {SubtitleStore,SubtitleService} from './subtitles.mjs';
 import {UpdatePush} from './push.mjs';
 import {EpisodeAlerts} from './episode-alerts.mjs';
@@ -74,7 +76,7 @@ async function body(request,limit=16384) {
   catch { throw new RemoteError('The request must contain a JSON object.'); }
 }
 const contentTypes = {'.woff2':'font/woff2','.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.json':'application/json','.webmanifest':'application/manifest+json'};
-export function createHelper({store,uploads=null,tv = new TVRemote(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,database=null,cinema={database},library=null,subtitles=null,push=null,episodes=null,youtube=new YoutubeRemote(store),tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true,allowLocalName=false} = {}) {
+export function createHelper({store,uploads=null,tv = new TVRemote(store),port = 48765,addresses = networkAddresses(),addressProvider=networkAddresses, discover = discoverTVs,cast=null,catalog=null,database=null,cinema={database},library=null,subtitles=null,push=null,episodes=null,kids=null,youtube=new YoutubeRemote(store),tlsOptions=null,secureConfig=null,onShutdown=null,isReady=()=>true,allowLocalName=false} = {}) {
   const hosts = new Set(['localhost','127.0.0.1',...addresses].map(host => host+':'+port));
   if(allowLocalName&&!tlsOptions)hosts.add(localName+':'+port);
   const rates = new Map();
@@ -98,7 +100,12 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
       }};
   }
   const transfers=uploads;
-  const state = (selected=library,id='main',player=sessions?.tv,controller) => ({...(viewers?{viewer:viewers.info(id)}:{}),screens:screens.list(controller),playbackActive:sessions?.active()||false,youtube:youtube.status(),notifications:push?{version:1,...(episodes?.available()?{episodes:true}:{})}:null,subtitles:subtitles?.status()||null,installation:{secure:Boolean(tlsOptions),httpsPort:secureConfig?.port||null,...(allowLocalName&&!tlsOptions?{localName}:{})},profile:store.data.profile,shortcuts:store.data.shortcuts,paired:Boolean(store.data.pairing),autoReconnect:store.data.autoReconnect !== false,cast:player?.snapshot()||{state:'idle'},catalog:catalog?{version:3,...(cinema.database?{tmdb:{region:cinema.database.region}}:{})}:null,library:selected?.status()||null,...tv.snapshot()});
+  // A device in a kids profile only gets alerts for series that profile may see.
+  if(push&&viewers&&!push.audience)push.audience=async(record,payload)=>{
+    const id=payload.kind==='episode'?viewers.kidsLock(record.device):null;
+    return !id||(kids??closedGuard).allows({id:payload.id,type:'tv',source:payload.source,title:payload.title},viewers.person(id).region||cinema.database?.region);
+  };
+  const state = (selected=library,id='main',player=sessions?.tv,controller,device=null) => ({...(viewers?{viewer:viewers.info(id,device)}:{}),screens:screens.list(controller),playbackActive:sessions?.active()||false,youtube:youtube.status(),notifications:push?{version:1,...(episodes?.available()?{episodes:true}:{})}:null,subtitles:subtitles?.status()||null,installation:{secure:Boolean(tlsOptions),httpsPort:secureConfig?.port||null,...(allowLocalName&&!tlsOptions?{localName}:{})},profile:store.data.profile,shortcuts:store.data.shortcuts,paired:Boolean(store.data.pairing),autoReconnect:store.data.autoReconnect !== false,cast:player?.snapshot()||{state:'idle'},catalog:catalog?{version:3,...(cinema.database?{tmdb:{region:cinema.database.region}}:{})}:null,library:selected?.status()||null,...tv.snapshot()});
   const protocol=tlsOptions?'https:':'http:';
   const handler=async (req,res) => {
     res.setHeader('Cache-Control','no-store');
@@ -143,6 +150,21 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
         const database=cinema.database;
         const viewer=req.headers['x-cinema-profile']||'main';
         const personal=viewers?.select(viewer)??library;
+        const deviceKey=req.headers['x-cinema-device'];
+        if(deviceKey!==undefined&&!/^[a-f0-9]{64}$/.test(deviceKey))throw new RemoteError('Invalid device.');
+        const device=deviceKey?deviceDigest(deviceKey):null;
+        // Cinema data belongs to a profile. The TV remote and playback controls stay shared and are never gated.
+        const cinemaPath=/^\/api\/(?:library(?:\/manage|\/profile)?$|catalog\/(?!setup$|regions$)|cast\/(?:start|preview)$)/.test(url.pathname);
+        const child=Boolean(viewers?.person(viewer)?.kids),guard=kids??closedGuard;
+        const ratingRegion=viewers?.info(viewer).region||database?.region;
+        const screenTitles=child?items=>guard.filter(items,ratingRegion):null;
+        const screened=items=>screenTitles?screenTitles(items):items;
+        const gate=(managing=false)=>{
+          if(!viewers)return;
+          viewers.require(viewer,device);
+          if(child&&!managing)viewers.enterKids(viewer,device);
+        };
+        const forChild=async data=>!child||!data?data:{...data,...(data.entries?{entries:await guard.filter(data.entries,ratingRegion,e=>e.media)}:{}),...(data.watchlist?{watchlist:await guard.filter(data.watchlist,ratingRegion)}:{})};
         const controller=req.headers['x-playback-client'];
         if(controller!==undefined&&!/^[a-f0-9]{32}$/.test(controller))throw new RemoteError('Invalid controller.');
         const target=req.headers['x-playback-screen']||'tv';
@@ -150,7 +172,7 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
         const screen=target==='tv'?null:screens.get(target,ip,req.headers['x-screen-secret'],controller);
         const cast=sessions?.get(screen),uploads=transfers?.forScreen?.(screen)??transfers;
         const currentState=()=>{
-          const result=state(personal,viewer,cast,controller);
+          const result=state(personal,viewer,cast,controller,device);
           // Earlier Pixel managers only check cast.busy before replacing a release.
           if(ip==='127.0.0.1'&&!req.headers['x-playback-screen']&&result.playbackActive&&!cast?.active?.())
             result.cast={...result.cast,busy:true};
@@ -178,7 +200,7 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
           if(!cast?.usage)throw new RemoteError('Usage tracking is unavailable on this server.',503);
           return send(res,200,cast.usage.report(url.searchParams.get('period'),url.searchParams.get('date')));
         }
-        if(req.method==='GET'&&url.pathname==='/api/library'){if(!library)throw new RemoteError('Restart the PC helper to enable viewing history.',503);for(const e of personal.entries.values())catalog?.remember?.(e.media);return send(res,200,viewers?.snapshot(viewer)??personal.snapshot());}
+        if(req.method==='GET'&&url.pathname==='/api/library'){if(!library)throw new RemoteError('Restart the PC helper to enable viewing history.',503);gate();for(const e of personal.entries.values())catalog?.remember?.(e.media);return send(res,200,await forChild(viewers?.snapshot(viewer,device)??personal.snapshot()));}
         if (req.method !== 'POST') throw new RemoteError('This request method is not supported.',405);
         const now=Date.now(), address=req.socket.remoteAddress;
         let rate=rates.get(address);
@@ -193,12 +215,13 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
           return send(res,200,await uploads.append(req,req.headers['x-transfer'],Number(req.headers['x-offset'])));
         }
         const input = await body(req,url.pathname==='/api/subtitles/import'?4100000:16384);
+        if(cinemaPath)gate(url.pathname==='/api/library/profile'&&!['save','unsave'].includes(input.action));
         const playbackActor=/iPhone|iPad|Android|Mobile/i.test(req.headers['user-agent']||'')?'phone':/^(?:node|undici)/i.test(req.headers['user-agent']||'')?'pc-client':'browser';
         if(url.pathname.startsWith('/api/push/')){
           if(!push)throw new RemoteError('Restart the PC helper after watching to enable update notifications.',503);
           if(!tlsOptions&&!['127.0.0.1','::ffff:127.0.0.1','::1'].includes(req.socket.remoteAddress))throw new RemoteError('Open the secure app address to manage notifications.',403);
           const origin=protocol+'//'+host;
-          if(url.pathname==='/api/push/subscribe')return send(res,200,push.subscribe(input.subscription,origin));
+          if(url.pathname==='/api/push/subscribe')return send(res,200,push.subscribe(input.subscription,origin,device));
           if(url.pathname==='/api/push/unsubscribe')return send(res,200,push.remove(input.id,origin));
           if(url.pathname==='/api/push/preferences')return send(res,200,push.prefer(input.id,origin,input));
           if(url.pathname==='/api/push/test')return send(res,200,await push.test(input.id,origin));
@@ -231,9 +254,26 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
             {const added=cast.addSubtitle(input.id,{text:input.text,label:input.name,origin:'import'});return send(res,200,{...currentState(),added});}
           case '/api/library/profile':
             if(!viewers)throw new RemoteError('Profiles are unavailable.',503);
-            return send(res,200,viewers.change(viewer,input,catalog));
+            if(child&&input.action==='save'){
+              const ref=input.item||{},cached=catalog?.items?.get((ref.source||'cinejoy')+'-'+(ref.type||'movie')+'-'+ref.id);
+              await guard.require({...ref,title:cached?.title||ref.title},ratingRegion);
+            }
+            return send(res,200,await forChild(viewers.change(viewer,input,catalog,device)));
+          case '/api/library/unlock':
+            if(!viewers)throw new RemoteError('Profiles are unavailable.',503);
+            return send(res,200,await forChild(await viewers.open(viewer,device,input.pin)));
+          case '/api/library/pin':
+            if(!viewers)throw new RemoteError('Profiles are unavailable.',503);
+            viewers.require(viewer,device);
+            if(viewers.kidsLock(device))throw Object.assign(new RemoteError('Switch to another profile to manage profiles.',423),{detail:{locked:'kids'}});
+            return send(res,200,await viewers.setPin(viewer,device,input));
+          case '/api/library/pin-reset':
+            // Recovery for a forgotten PIN. Only a program on the helper's own machine can ask.
+            if(!viewers)throw new RemoteError('Profiles are unavailable.',503);
+            if(!['127.0.0.1','::ffff:127.0.0.1','::1'].includes(req.socket.remoteAddress))throw new RemoteError('Clear a PIN from the computer or phone that runs the helper.',403);
+            return send(res,200,input.profile===undefined?{profiles:viewers.pins()}:viewers.clearPin(input.profile));
           case '/api/library/manage':
-            if(!library)throw new RemoteError('Viewing history is unavailable.',503);return send(res,200,personal.manage(input));
+            if(!library)throw new RemoteError('Viewing history is unavailable.',503);return send(res,200,await forChild(personal.manage(input)));
           case '/api/video/begin':
             if(!uploads||!cast)throw new RemoteError('Device video is unavailable.',503);
             if(cast.active())throw new RemoteError('Stop the current video first.',409);
@@ -249,35 +289,51 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
             if(!database)throw new RemoteError('TMDB is not configured.',503);
             return send(res,200,{regions:await database.regions()});
           case '/api/catalog/home': {
-            if(input.source==='tmdb'&&database)return send(res,200,await database.browse({},personal?[...personal.entries.values()]:[],viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased));
+            if(input.source==='tmdb'&&database)return send(res,200,await database.browse({},personal?[...personal.entries.values()]:[],viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased,screenTitles));
             if(!catalog)return send(res,200,{popular:[]});
             for(const source of new Set([input.source||'aether','aether','cinejoy'])){
               const {popular}=await catalog.browse({source,type:'all',cachedOnly:true});
-              if(popular.length)return send(res,200,{popular});
+              if(popular.length)return send(res,200,{popular:await screened(popular)});
             }
             return send(res,200,{popular:[]});
           }
           case '/api/catalog/browse':
-            if(input.source==='tmdb'&&database)return send(res,200,await database.browse(input,personal?[...personal.entries.values()]:[],viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased));
-            if(!catalog)throw new RemoteError('Discovery is unavailable.',503);return send(res,200,await catalog.browse({source:input.source,type:input.type,refresh:input.refresh===true,history:personal?[...personal.entries.values()]:[]}));
+            if(input.source==='tmdb'&&database)return send(res,200,await database.browse(input,personal?[...personal.entries.values()]:[],viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased,screenTitles));
+            if(!catalog)throw new RemoteError('Discovery is unavailable.',503);
+            {
+              const found=await catalog.browse({source:input.source,type:input.type,refresh:input.refresh===true,history:personal?[...personal.entries.values()]:[]});
+              if(!child)return send(res,200,found);
+              return send(res,200,{...found,popular:await screened(found.popular),...(found.recent?{recent:await screened(found.recent)}:{}),...(found.recommended?{recommended:await screened(found.recommended)}:{})});
+            }
           case '/api/catalog/search':
-            if(input.source==='tmdb'&&database)return send(res,200,await database.search(input,viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased));
+            if(input.source==='tmdb'&&database)return send(res,200,await database.search(input,viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased,screenTitles));
             if(!catalog)throw new RemoteError('Restart the PC helper to enable movie search.',503);
-            return send(res,200,await catalog.search(input.query,{source:input.source,type:input.type}));
+            {
+              const found=await catalog.search(input.query,{source:input.source,type:input.type});
+              return send(res,200,child?{...found,results:await screened(found.results)}:found);
+            }
           case '/api/catalog/qualities':
             if(!cast?.availableQualities)throw new RemoteError('Restart the PC helper to check video quality.',503);
             return send(res,200,await cast.availableQualities(input));
           case '/api/catalog/related':
             if(!database||input.source!=='tmdb')throw new RemoteError('Title suggestions unavailable.',503);
-            return send(res,200,await database.related(input,viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased));
+            return send(res,200,await database.related(input,viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased,null,screenTitles));
           case '/api/catalog/details':
-            if(input.source==='tmdb'&&database)return send(res,200,await database.details(input,viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased));
+            if(input.source==='tmdb'&&database){
+              if(child)await guard.require({id:input.id,type:input.type,source:'tmdb'},ratingRegion);
+              return send(res,200,await database.details(input,viewers?.info(viewer).region,viewers?.info(viewer).hideUnreleased,screenTitles));
+            }
             if(!catalog)throw new RemoteError('Movie details are unavailable.',503);
             const savedTitle=viewers?.saved(viewer,input);
             if(savedTitle)catalog.remember?.(savedTitle);
             if(cast?.watch?.id===input.id&&cast.watch.type===input.type&&cast.watch.source===input.source)catalog.remember?.(cast.watch);
-            return send(res,200,await catalog.details(input.id,{source:input.source,type:input.type}));
+            {
+              const found=await catalog.details(input.id,{source:input.source,type:input.type});
+              if(child)await guard.require(found,ratingRegion);
+              return send(res,200,found);
+            }
           case '/api/catalog/episodes':
+            if(child)await guard.require({id:input.id,type:'tv',source:input.source,title:catalog?.items?.get((input.source||'cinejoy')+'-tv-'+input.id)?.title},ratingRegion);
             if(input.source==='tmdb'&&database)return send(res,200,await database.episodes(input));
             if(!catalog)throw new RemoteError('Episodes are unavailable.',503);
             return send(res,200,await catalog.episodes(input.id,input.season,{source:input.source,type:input.type}));
@@ -306,6 +362,7 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
             }
             return send(res,200,await catalog.poster(input.id,input.size||'small',{source:input.source,type:input.type}));
           case '/api/cast/preview':
+            if(child)return send(res,200,{ok:true});
             if(input.cancel===true||tv.snapshot().state==='connected')cast?.preparePreview?.(input.cancel===true?null:input);
             return send(res,200,{ok:true});
           case '/api/screen/local':return send(res,200,screens.register(ip,true));
@@ -333,6 +390,12 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
               let start=input;
               if(input.libraryKey!==undefined){if(!library)throw new RemoteError('Viewing history is unavailable.',503);const entry=personal.get(input.libraryKey);start={url:entry.media.page,quality:input.quality??'auto',resumeLead:input.resumeLead,media:entry.media,restart:input.restart===true};}
               if(start.media&&catalog){const cached=catalog.items?.get((start.media.source||'cinejoy')+'-'+start.media.type+'-'+start.media.id);if(cached)start={...start,media:{...start.media,title:cached.title,year:cached.year,synopsis:cached.synopsis,genres:cached.genres,rating:cached.rating,posterURL:cached.posterURL||start.media.posterURL}};}
+              if(child){
+                // The helper decides what a kids profile may start. Hiding a title in the app is not enough.
+                let media=null;try{media=watchMedia(start.media,start.url);}catch{}
+                if(!media)throw new RemoteError('Pasted links cannot be played on a kids profile.',403);
+                await guard.require(media,ratingRegion);
+              }
               cast.start(start,{actor:playbackActor,library:personal,screen,viewer});break;
             }
           case '/api/cast/control':
@@ -411,7 +474,7 @@ export function createHelper({store,uploads=null,tv = new TVRemote(store),port =
       res.writeHead(200,{'Content-Type':contentTypes[path.extname(file)]??'application/octet-stream'});
       res.end(req.method === 'HEAD'?undefined:bytes);
     } catch(error) {
-      if (!res.headersSent) send(res,error instanceof RemoteError?error.status:500,{error:error instanceof RemoteError?error.message:'The helper could not complete this action. Check the PC and try again.'});
+      if (!res.headersSent) send(res,error instanceof RemoteError?error.status:500,{error:error instanceof RemoteError?error.message:'The helper could not complete this action. Check the PC and try again.',...(error instanceof RemoteError?error.detail:null)});
       else res.end();
       if(!(error instanceof RemoteError)) console.error('Helper action failed:',error.code ?? error.name);
     }
@@ -445,19 +508,20 @@ export async function start() {
     if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       setTimeout(()=>process.exit(0),5000).unref();
     }
-    closing=true;ready=false;clearInterval(networkTimer);mdns?.stop();youtube.cancel();push?.close();episodes?.close();void cast.sessions.close();void catalog.close();helper.tv.disconnect();for(const server of servers)server.close();};
+    closing=true;ready=false;clearInterval(networkTimer);mdns?.stop();youtube.cancel();push?.close();episodes?.close();kids.close();void cast.sessions.close();void catalog.close();helper.tv.disconnect();for(const server of servers)server.close();};
   const configured=databaseOptions(path.join(directory,'.env'));
   const options=configured.token?configured:databaseOptions(path.join(here,'.env'));
   const tokenFile=path.join(directory,'.env.tmdb');
   if(!options.token)options.token=databaseOptions(tokenFile).token;
   const cinema={database:options.token?new CinemaDatabase(catalog,options):null};
+  const kids=new KidsGuard(directory,{database:()=>cinema.database});
   if(mdns&&!cinema.database)cinema.activate=token=>activateDatabase(tokenFile,catalog,{token,region:options.region});
   // New episode alerts read every profile's My list and stay idle without a TMDB token or during playback.
   const episodes=push?new EpisodeAlerts(directory,{push,titles:()=>household(library)?.data.profiles.flatMap(p=>p.list)??[],database:()=>cinema.database,playing:()=>catalog.playing()}):null;
-  const helper=createHelper({store,uploads,port,addresses,cast,catalog,cinema,library,subtitles,push,episodes,youtube,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready,allowLocalName:Boolean(mdns)});
+  const helper=createHelper({store,uploads,port,addresses,cast,catalog,cinema,library,subtitles,push,episodes,kids,youtube,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready,allowLocalName:Boolean(mdns)});
   servers.push(helper.server);
   if(secure){
-    const secureHelper=createHelper({store,uploads,tv:helper.tv,cast,catalog,cinema,port:secure.port,addresses:addresses.filter(a=>secure.addresses.includes(a)),library,subtitles,push,episodes,youtube,tlsOptions:secure.tlsOptions,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
+    const secureHelper=createHelper({store,uploads,tv:helper.tv,cast,catalog,cinema,port:secure.port,addresses:addresses.filter(a=>secure.addresses.includes(a)),library,subtitles,push,episodes,kids,youtube,tlsOptions:secure.tlsOptions,secureConfig:secure,onShutdown:shutdown,isReady:()=>ready});
     servers.push(secureHelper.server);
   }
   try{

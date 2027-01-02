@@ -38,19 +38,21 @@ export class UpdatePush{
   try{if(fs.statSync(this.file).size>262144)throw Error();this.data=JSON.parse(fs.readFileSync(this.file,'utf8'));
    if(this.data.version!==1||!Array.isArray(this.data.subscriptions)||this.data.subscriptions.length>32)throw Error();
    const key=createECDH('prime256v1');key.setPrivateKey(Buffer.from(this.data.keys.privateKey,'base64url'));if(key.getPublicKey().toString('base64url')!==this.data.keys.publicKey)throw Error();
-   for(const record of this.data.subscriptions){record.subscription=pushSubscription(record.subscription);if(record.id!==this.id(record.subscription)||typeof record.origin!=='string'||new URL(record.origin).origin!==record.origin||!versionPattern.test(record.notifiedVersion)||!Number.isFinite(record.nextAttempt)||!Number.isInteger(record.attempts)||record.attempts<0||record.attempts>3||(record.episodes!==undefined&&typeof record.episodes!=='boolean'))throw Error();}
+   for(const record of this.data.subscriptions){record.subscription=pushSubscription(record.subscription);if(record.id!==this.id(record.subscription)||typeof record.origin!=='string'||new URL(record.origin).origin!==record.origin||!versionPattern.test(record.notifiedVersion)||!Number.isFinite(record.nextAttempt)||!Number.isInteger(record.attempts)||record.attempts<0||record.attempts>3||(record.episodes!==undefined&&typeof record.episodes!=='boolean')||(record.device!==undefined&&!idPattern.test(record.device)))throw Error();}
   }catch(error){if(error.code!=='ENOENT')throw Error('Private notification settings could not be read. Check notifications.json in the helper data folder.');this.data={version:1,keys:webpush.generateVAPIDKeys(),subscriptions:[]};this.save();}
  }
  save(){const temp=this.file+'.tmp';fs.writeFileSync(temp,JSON.stringify(this.data),{mode:0o600});fs.renameSync(temp,this.file);}
  id(subscription){return createHash('sha256').update(subscription.endpoint).digest('hex');}
  config(){return {version:1,publicKey:this.data.keys.publicKey};}
  record(id,origin){return idPattern.test(id||'')?this.data.subscriptions.find(r=>r.id===id&&r.origin===origin):null;}
- subscribe(value,origin){
+ // device is the digest of the app's device key, so an alert can respect the profile that device is in.
+ subscribe(value,origin,device){
   const subscription=pushSubscription(value),id=this.id(subscription),build=this.build();if(!versionPattern.test(build))throw new RemoteError('The app update is still being prepared. Try again shortly.',503);
   if(subscription.expirationTime&&subscription.expirationTime<=this.now())throw new RemoteError('This notification subscription has expired. Enable notifications again.');
   const old=this.data.subscriptions.find(r=>r.id===id);if(old&&old.origin!==origin)throw new RemoteError('Use the app address where notifications were enabled.',409);
   if(!old&&this.data.subscriptions.length>=32)throw new RemoteError('The PC has reached its notification device limit. Turn notifications off on an unused device.',409);
   if(old)old.subscription=subscription;else this.data.subscriptions.push({id,origin,subscription,notifiedVersion:build,attemptVersion:build,attempts:0,nextAttempt:0,lastTestAt:null});
+  if(idPattern.test(device||''))(old||this.data.subscriptions.at(-1)).device=device;
   this.save();return {id,registered:true,episodes:(old||this.data.subscriptions.at(-1)).episodes===true};
  }
  remove(id,origin){const record=this.record(id,origin);if(record){this.data.subscriptions=this.data.subscriptions.filter(r=>r!==record);this.save();}return {registered:false};}
@@ -73,6 +75,7 @@ export class UpdatePush{
   for(const record of [...this.data.subscriptions]){
    if(record.episodes!==true||!this.data.subscriptions.includes(record))continue;
    if(record.subscription.expirationTime&&record.subscription.expirationTime<=this.now()){this.remove(record.id,record.origin);continue;}
+   if(this.audience&&!(await this.audience(record,payload).catch(()=>false)))continue;
    recipients++;try{await this.deliver(record,payload);sent++;}catch{}
   }
   return {recipients,sent};

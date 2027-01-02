@@ -339,6 +339,9 @@ let destination=null;
 const mediaHints=new Map();
 const playbackClient=storage.get('playback-client')||Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 storage.set('playback-client',playbackClient);
+// A private key for this browser. The helper remembers which profile PINs were entered with it.
+const cinemaDevice=/^[a-f0-9]{64}$/.test(storage.get('cinema-device')||'')?storage.get('cinema-device'):Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
+storage.set('cinema-device',cinemaDevice);
 function playbackHeaders(target=destination){
   return {'X-Playback-Client':playbackClient,'X-Playback-Screen':target?.id||'tv',...(target?.secret?{'X-Screen-Secret':target.secret}:{})};
 }
@@ -348,7 +351,7 @@ async function request(path,data,controller=new AbortController(),viewer=cinemaV
   const statusRequest=selection===undefined&&(path==='state'||path==='retry');
   const timer=setTimeout(()=>controller.abort(),statusRequest?3000:path.startsWith('catalog/')||path.startsWith('subtitles/')?55000:path.startsWith('youtube/')?35000:path==='launch'?20000:10000);
   try{
-    const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+access,...playbackHeaders(target),...(viewer==='main'?{}:{'X-Cinema-Profile':viewer}),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store'});
+    const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+access,...playbackHeaders(target),'X-Cinema-Device':cinemaDevice,...(viewer==='main'?{}:{'X-Cinema-Profile':viewer}),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store'});
     let result;try{result=await response.json();}catch{throw new Error('The remote server returned an unreadable response.');}
     if(statusRequest&&(polling!==controller||viewer!==cinemaViewer))return;
     if(statusRequest&&response.status===409&&target&&result.error?.startsWith('Reopen the receiver')){
@@ -360,7 +363,9 @@ async function request(path,data,controller=new AbortController(),viewer=cinemaV
     if(statusRequest&&response.status===409&&viewer!=='main'&&result.error==='Choose a profile on this server.'){cinemaViewer='main';storage.remove('cinema-viewer');}
     if(!response.ok){
       if(response.status===401){helperOnline=false;access='';storage.remove('remote-access');if(sheet.open)sheet.close();render();}
-      throw new Error(result.error||'The request could not be completed.');
+      // 423: this profile needs a PIN on this device. Cinema returns to the profile chooser.
+      if(response.status===423&&result.locked&&viewer===cinemaViewer&&snapshot?.viewer&&!['library/unlock','library/pin'].includes(path))snapshot.viewer.access=result.locked;
+      throw Object.assign(new Error(result.error||'The request could not be completed.'),{status:response.status,detail:result});
     }
     return result;
   }catch(error){
