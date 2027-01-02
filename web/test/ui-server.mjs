@@ -12,6 +12,7 @@ import {SubtitleStore,SubtitleService} from '../subtitles.mjs';
 import {UpdatePush} from '../push.mjs';
 import {EpisodeAlerts} from '../episode-alerts.mjs';
 import {household} from '../viewers.mjs';
+import {KidsGuard} from '../kids.mjs';
 import {YoutubeRemote} from '../youtube.mjs';
 let subtitleFailure=false,legacySubtitles=false;
 const uiPort=Number(process.env.REMOTE_UI_PORT||48866);
@@ -41,7 +42,7 @@ cast.requireSession=id=>{if(id!==movie.id||!['playing','paused','loading','buffe
 cast.addSubtitle=(id,input)=>{cast.requireSession(id);const track=subtitleStore.add(movie.historyKey||'session:'+id,input);movie.subtitles=[...(movie.subtitles||[]).filter(t=>t.id!==track.id),{id:track.id,label:track.label,origin:track.origin,language:track.language,release:track.release}];return {id:track.id,label:track.label};};
 const catalog={
  async search(query,{source='cinejoy',type='all'}={}){if(query==='error')throw new RemoteError('The movie catalog is unavailable right now.',503);const tv=query.toLowerCase().includes('breaking')||type==='tv';const synopsis='A team of explorers travel beyond this galaxy to discover whether mankind has a future among the stars.';return {query,source,type,results:query==='nothing'?[]:tv?[{id:'1396',source,type:'tv',title:'Breaking Bad',year:'2008',rating:{source:'tmdb',value:9.1,votes:42},synopsis,poster:true,...(source==='aether'?{page:'https://aether.st/media/tmdb-tv-1396-breaking-bad'}:{})}]:[{id:'157336',source,type:'movie',title:'Interstellar',year:'2014',rating:{source:'tmdb',value:8.64,votes:12345},synopsis,poster:true,...(source==='aether'?{page:'https://aether.st/media/tmdb-movie-157336-interstellar'}:{})},{id:'529107',source,type:'movie',title:'Inside Interstellar: Exploring the Science of a Very Long Movie Title',year:'2015',synopsis,poster:false}]};},
- async details(id,{source='cinejoy',type='movie'}={}){return {id,source,type,title:type==='tv'?'Breaking Bad':id==='157336'?'Interstellar':'Inside Interstellar: Exploring the Science of a Very Long Movie Title',year:type==='tv'?'2008':'2014',poster:true,synopsis:'A team of explorers travel beyond this galaxy to discover whether mankind has a future among the stars.',seasons:type==='tv'?[{id:'3572',number:1,name:'Season 1',count:2},{id:'3573',number:2,name:'Season 2',count:2}]:[],...(source==='aether'?{page:'https://aether.st/media/tmdb-'+(type==='tv'?'tv-1396-breaking-bad':'movie-157336-interstellar')}:{})};},
+ async details(id,{source='cinejoy',type='movie'}={}){return {id,source,type,title:type==='tv'?'Breaking Bad':id==='157336'?'Interstellar':id==='1'?'New horizons':'Inside Interstellar: Exploring the Science of a Very Long Movie Title',year:type==='tv'?'2008':'2014',poster:true,synopsis:'A team of explorers travel beyond this galaxy to discover whether mankind has a future among the stars.',seasons:type==='tv'?[{id:'3572',number:1,name:'Season 1',count:2},{id:'3573',number:2,name:'Season 2',count:2}]:[],...(source==='aether'?{page:'https://aether.st/media/tmdb-'+(type==='tv'?'tv-1396-breaking-bad':'movie-157336-interstellar')}:{})};},
  async episodes(id,season){return {season,episodes:season===1?[{id:'62085',number:1,title:'Pilot'},{id:'62086',number:2,title:"Cat's in the Bag..."}]:[{id:'972873',number:1,title:'Seven Thirty-Seven'},{id:'972874',number:2,title:'Grilled'}]};},
  async browse({source='aether',type='all',history=[]}={}){const items=[{id:'157336',source,type:'movie',title:'Interstellar',year:'2014',rating:{source:'tmdb',value:8.64,votes:12345},synopsis:'A team of explorers travel beyond this galaxy.',genres:[878,18],poster:true,...(source==='aether'?{page:'https://aether.st/media/tmdb-movie-157336-interstellar'}:{})},{id:'1',source,type:'movie',title:'New horizons',year:'2026',rating:{source:'tmdb',value:7.25,votes:3},synopsis:'A new science fiction film.',genres:[878],poster:false,...(source==='aether'?{page:'https://aether.st/media/tmdb-movie-1-new-horizons'}:{})},{id:'1396',source,type:'tv',title:'Breaking Bad',year:'2008',rating:{source:'tmdb',value:9.1,votes:42},synopsis:'An ordinary life changes.',genres:[18],poster:true,...(source==='aether'?{page:'https://aether.st/media/tmdb-tv-1396-breaking-bad'}:{})},{id:'2',source,type:'movie',title:'Recent comedy fixture',year:'2026',genres:[35],poster:false},{id:'3',source,type:'movie',title:'Classic comedy fixture',year:'2000',genres:[35],poster:false},{id:'4',source,type:'movie',title:'Another comedy fixture',year:'2001',genres:[35],poster:false}].filter(i=>type==='all'||i.type===type),r=recommend(items,history);return {source,type,popular:items,recent:items.filter(i=>i.year==='2026'),recommended:r.items,recommendationBasis:r.basis};},
  async poster(){return {image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='};}
@@ -56,7 +57,10 @@ const youtube=new YoutubeRemote(store,{wait:async()=>{},poll:async(_query,signal
  return {code:200,body:'6\n[1,1,0]'};
 }});
 cast.usage={report:()=>({periods:[{id:'2026-12-01',bytes:0}],selected:'2026-12-01',servers:{},total:{bytes:0},since:'2026-12-01',warning:''})};
-const helper=createHelper({store,tv,cast,catalog,library,push,episodes,youtube,subtitles:subtitleService,port:uiPort,addresses:[],addressProvider:()=>['192.168.0.151'],discover:async()=>[{name:"Living room",address:"192.168.0.21",model:"Samsung Q65B",mac:""}]});
+// Ratings for the catalogue fixtures: New horizons suits a kids profile, Interstellar and Breaking Bad do not, and the rest are unrated.
+const ratings={'movie/1':{title:'New horizons',release_dates:{results:[{iso_3166_1:'US',release_dates:[{certification:'G'}]}]}},'movie/157336':{title:'Interstellar',release_dates:{results:[{iso_3166_1:'US',release_dates:[{certification:'PG-13'}]}]}},'tv/1396':{name:'Breaking Bad',content_ratings:{results:[{iso_3166_1:'US',rating:'TV-MA'}]}}};
+const kids=new KidsGuard(null,{database:()=>({get:async name=>{if(!ratings[name])throw Error('Unrated fixture');return ratings[name];}})});
+const helper=createHelper({store,tv,cast,catalog,library,push,episodes,kids,youtube,subtitles:subtitleService,port:uiPort,addresses:[],addressProvider:()=>['192.168.0.151'],discover:async()=>[{name:"Living room",address:"192.168.0.21",model:"Samsung Q65B",mac:""}]});
 const listener=helper.server.listeners('request')[0];helper.server.removeAllListeners('request');
 let restarting=false;
 helper.server.on('request',(req,res)=>{
@@ -77,11 +81,12 @@ helper.server.on('request',(req,res)=>{
   restarting=false;
    youtube.cancel();store.update({youtube:null});
    pushEvents=[];pushFailure=false;push.data.subscriptions=[];push.save();
-   airedEpisode=1;episodes.data={version:1,checkedAt:0,series:{}};episodes.save();for(const person of household(library).data.profiles)person.list=[];
+   airedEpisode=1;episodes.data={version:1,checkedAt:0,series:{}};episodes.save();for(const person of household(library).data.profiles){person.list=[];delete person.pin;delete person.devices;delete person.kids;}delete household(library).data.kidsDevices;household(library).attempts.clear();
    void cast.close();subtitleFailure=false;legacySubtitles=false;try{unlinkSync(path.join(directory,'.env'));}catch{}subtitleStore.data={version:1,key:'',language:'en',entries:{}};subtitleService.cache.clear();subtitleService.results.clear();holdMovie=false;release=testBuild;brokenUpdate=false;starts=[];library.entries.clear();library.suppressed.clear();library.save();status='connected';message='';commands=[];apps=[];loadingApps=false;appStatus='unknown';unavailableApps=false;
    store.update({profile:{name:'Samsung Q65B',address:'192.168.0.20',mac:''},shortcuts:[],pairing:null,autoReconnect:true});
    res.end('ok');return;
  }
+ if(req.url==='/__test/profiles'){const people=household(library);people.data={revision:people.data.revision+1,profiles:[{id:'main',name:'Home',list:[]}]};people.attempts.clear();res.end('ok');return;}
  if(req.url==='/__test/unconfigured'){store.update({profile:null,pairing:null});status='disconnected';res.end('ok');return;}
  if(req.url==='/__test/denied'){status='failed';message='The TV declined this remote. Reconnect and select Allow.';res.end('ok');return;}
  if(req.url==='/__test/wake-ready'){store.update({profile:{...store.data.profile,mac:'02:00:00:00:00:01'}});res.end('ok');return;}

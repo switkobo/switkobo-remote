@@ -320,7 +320,7 @@ async function manageHistory(input,preview=null){
 }
 function playSaved(restart){const e=libraryUI.entries.find(e=>e.key===libraryUI.key);if(!e)return;void window.playVideoSelection({libraryKey:e.key,restart,title:e.media.title,origin:'catalog',presentation:e.media},$('#library-resume'));}
 function renderLibraryPage(){
- if(libraryUI.page==='profiles'&&profileMode==='edit'&&$('.profile-editor'))return;
+ if(libraryUI.page==='profiles'&&((profileMode==='edit'&&$('.profile-editor:not(.pin-step)'))||(profileMode==='pin'&&$('.pin-step'))))return;
  const body=$('#sheet-body'),signature=libraryUI.page+':'+libraryUI.version+':'+libraryUI.key+':'+libraryUI.confirm+':'+Boolean(catalogUI.startBusy)+':'+libraryUI.manageBusy+':'+(catalogUI.detailError||catalogUI.error);
  if(body.dataset.librarySignature!==signature){window.remoteMotion?.prepare(body,'library:'+libraryUI.page+(libraryUI.page==='entry'?':'+libraryUI.key:'')+(libraryUI.confirm?':confirm:'+libraryUI.confirm:''));const focused=body.contains(document.activeElement)?document.activeElement.id:null,scroll=body.scrollTop;body.dataset.librarySignature=signature;catalogUI.signature='';$('#sheet-title').textContent=libraryUI.page==='usage'?'Data usage':libraryUI.page==='discover'?'Discover':libraryUI.page==='entry'?'Saved title':'Viewing history';let html='';
  if(!libraryAvailable())html+='<p class="help">Restart the remote server after watching to enable discovery and saved progress.</p>';
@@ -396,7 +396,8 @@ const viewerName=()=>snapshot?.viewer?.profiles.find(p=>p.id===cinemaViewer)?.na
 // A profile belongs to the household. Only the last selection belongs to this browser.
 let profileMode='choose',editingPerson=null,chosenHere=false;
 function needsProfile(){
- return personalCinema()&&snapshot.viewer&&!chosenHere&&storage.get('cinema-profile-confirmed')!==cinemaViewer;
+ // The helper also sends a device back here when the profile needs a PIN it has not entered.
+ return Boolean(snapshot.viewer?.access)||(personalCinema()&&snapshot.viewer&&!chosenHere&&storage.get('cinema-profile-confirmed')!==cinemaViewer);
 }
 function landscape(n){
  const [sky,sun,hill,land]=[['#ff9b60','#ffe39f','#bf4b47','#571d36'],['#8bdedc','#fff7c6','#39959d','#173c56'],['#b1a0ed','#ffddd2','#765ab1','#302c62'],['#f4cb80','#fff1db','#a67945','#452f35']][n%4];
@@ -406,22 +407,107 @@ function landscape(n){
 function avatarIndex(p){
  return p.avatar??Math.max(0,snapshot.viewer.profiles.indexOf(p))%4;
 }
+const pinField=(id,label)=>'<label for="'+id+'">'+label+'</label><input id="'+id+'" type="password" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" required>';
+// PIN entry is a step inside the Cinema sheet, so it never opens a dialog over a dialog.
+let pinTask=null,pinTimer=null;
+function pinPage(){
+ const {kind,person}=pinTask,name=esc(person.name);
+ const title={unlock:'Enter the PIN for '+name,edit:'Enter the PIN for '+name,leave:'Enter a PIN to open '+name,set:'Set a PIN for '+name,change:'Change the PIN for '+name,remove:'Remove the PIN for '+name}[kind];
+ const help={leave:'This device is in a kids profile. Use the PIN of any profile that has one.',set:'Use 4 digits. Each device asks for the PIN the first time it opens this profile.',change:'Other devices will be asked for the new PIN.',remove:'Anyone with this remote will be able to open the profile.'}[kind]||'';
+ return '<section class="viewers profile-editor pin-step"><h3>'+title+'</h3><form id="pin-form" novalidate>'+
+  (kind==='set'?'':pinField('pin-current',kind==='change'||kind==='remove'?'Current PIN':'4 digit PIN'))+
+  (kind==='set'||kind==='change'?pinField('pin-new','New 4 digit PIN')+pinField('pin-repeat','Repeat new PIN'):'')+
+  (help?'<p class="help">'+help+'</p>':'')+'<p id="viewer-error" role="alert"></p><p id="pin-wait"></p>'+
+  '<button type="submit" class="primary wide">'+{unlock:'Unlock profile',edit:'Unlock profile',leave:'Unlock profile',set:'Save PIN',change:'Save PIN',remove:'Remove PIN'}[kind]+'</button>'+
+  '<button type="button" id="pin-cancel" class="catalog-back wide">'+(pinTask.from==='edit'?'Back to profile':'Back to profiles')+'</button></form></section>';
+}
+function pinStep(kind,person,from=profileMode,wait=0){
+ pinTask={kind,person,from,wait};profileMode='pin';editingPerson=null;libraryUI.page='profiles';libraryUI.version++;
+ window.renderCast();$('#sheet-body').scrollTop=0;
+ ($('#pin-form input')||$('#sheet-title')).focus({preventScroll:true});
+}
+function pinLeave(){
+ clearInterval(pinTimer);
+ const {from,person}=pinTask;pinTask=null;
+ profileStep(from==='edit'?'edit':from==='manage'?'manage':'choose',from==='edit'?snapshot.viewer.profiles.find(p=>p.id===person.id):null);
+}
+function bindPin(){
+ const form=$('#pin-form'),save=form.querySelector('[type=submit]'),error=$('#viewer-error'),note=$('#pin-wait');
+ const fields=[...form.querySelectorAll('input')];
+ for(const field of fields)field.oninput=()=>{field.value=field.value.replace(/\D/g,'').slice(0,4);};
+ // The helper decides how long to wait. This only counts the time down and holds the button.
+ const hold=seconds=>{
+  clearInterval(pinTimer);
+  const until=Date.now()+seconds*1000;
+  const tick=()=>{
+   const left=Math.ceil((until-Date.now())/1000);
+   if(!form.isConnected||left<=0){clearInterval(pinTimer);if(form.isConnected){note.textContent='';save.disabled=false;for(const f of fields)f.disabled=false;fields[0].focus({preventScroll:true});}return;}
+   note.textContent='You can try again in '+(left>=60?Math.ceil(left/60)+(left>60?' minutes':' minute'):left+(left===1?' second':' seconds'));
+  };
+  save.disabled=true;for(const f of fields)f.disabled=true;tick();pinTimer=setInterval(tick,1000);
+ };
+ if(pinTask.wait){error.textContent='Too many wrong PINs.';hold(pinTask.wait);}
+ $('#pin-cancel').onclick=pinLeave;
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  if(viewerBusy||save.disabled)return;
+  const {kind,person}=pinTask,value=id=>$('#'+id)?.value||'';
+  const fail=(message,field)=>{error.textContent=message;field?.focus({preventScroll:true});};
+  if(kind!=='set'&&!/^\d{4}$/.test(value('pin-current')))return fail('Enter the 4 digit PIN.',$('#pin-current'));
+  if(kind==='set'||kind==='change'){
+   if(!/^\d{4}$/.test(value('pin-new')))return fail('Enter a new PIN with 4 digits.',$('#pin-new'));
+   if(value('pin-new')!==value('pin-repeat'))return fail('The two new PINs do not match.',$('#pin-repeat'));
+  }
+  viewerBusy=true;save.disabled=true;error.textContent='';const label=save.textContent;save.textContent=kind==='remove'?'Removing PIN…':kind==='set'||kind==='change'?'Saving PIN…':'Checking PIN…';
+  try{
+   if(kind==='unlock'||kind==='leave'||kind==='edit'){
+    const data=await request('library/unlock',{pin:value('pin-current')},new AbortController(),person.id);
+    viewerBusy=false;clearInterval(pinTimer);
+    if(kind!=='edit'){pinTask=null;applyViewer(data);return;}
+    snapshot.viewer.profiles=data.viewer.profiles;pinTask=null;
+    profileStep('edit',data.viewer.profiles.find(p=>p.id===person.id));
+    return;
+   }
+   const data=await request('library/pin',kind==='remove'?{remove:true,current:value('pin-current')}:{pin:value('pin-new'),...(kind==='change'?{current:value('pin-current')}:{})},new AbortController(),person.id);
+   viewerBusy=false;
+   snapshot.viewer.profiles=data.viewer.profiles;
+   if(person.id===cinemaViewer)snapshot.viewer=data.viewer;
+   notify(kind==='remove'?'PIN removed from '+person.name+'.':'PIN saved for '+person.name+'.');
+   pinTask=null;profileStep('edit',data.viewer.profiles.find(p=>p.id===person.id));
+  }catch(e){
+   if(!form.isConnected)return;
+   save.textContent=label;save.disabled=false;
+   // While waiting, the countdown line below carries the time, so the alert does not repeat it.
+   error.textContent=e.detail?.wait?(e.status===429?'Too many wrong PINs.':'Wrong PIN.'):e.message;
+   for(const f of fields)if(f.id==='pin-current')f.value='';
+   if(e.detail?.wait)hold(e.detail.wait);else (kind==='set'?$('#pin-new'):$('#pin-current')).focus({preventScroll:true});
+  }finally{viewerBusy=false;}
+ };
+}
+const personLabel=p=>p.kids?'Kids':p.locked?'PIN protected':'';
 function profilePage(){
+ if(profileMode==='pin')return pinPage();
  const people=snapshot.viewer.profiles,edit=profileMode==='edit',manage=profileMode==='manage';
  const error='<p id="viewer-error" role="alert"></p>';
  if(edit){
   const selected=editingPerson?avatarIndex(editingPerson):people.length%4;
+  const locked=Boolean(editingPerson?.locked);
   return '<section class="viewers profile-editor"><h3>'+(editingPerson?'Edit profile':'New profile')+'</h3>'+
    '<form id="viewer-form"><fieldset><legend>Choose an avatar</legend>'+['Sunset','Ocean','Mountains','Dunes'].map((name,n)=>
    '<label><input type="radio" name="avatar" value="'+n+'" aria-label="'+name+'" '+(n===selected?'checked':'')+'>'+landscape(n)+'</label>').join('')+'</fieldset>'+
    '<label for="viewer-name">Profile name</label><input id="viewer-name" required maxlength="24" autocomplete="off" value="'+esc(editingPerson?.name||'')+'">'+regionHTML()+
-   '<p class="help">This sets your streaming catalogue. You can change it later.</p><label class="release-filter"><input type="checkbox" id="hide-unreleased" '+(editingPerson?.hideUnreleased?'checked':'')+'>Hide movies awaiting digital release</label>'+error+'<button type="button" id="retry-regions" hidden>Retry loading regions</button>'+
+   '<p class="help">This sets your streaming catalogue. You can change it later.</p><label class="release-filter"><input type="checkbox" id="hide-unreleased" '+(editingPerson?.hideUnreleased?'checked':'')+'>Hide movies awaiting digital release</label>'+
+   '<label class="release-filter"><input type="checkbox" id="kids-profile" aria-describedby="kids-help" '+(editingPerson?.kids?'checked':'')+(locked?' disabled':'')+'>Kids profile</label>'+
+   '<p class="help" id="kids-help">'+(locked?'Remove the PIN to make this a kids profile.':'Shows only titles rated PG or lower. Titles without a rating stay hidden. Give another profile a PIN so a child cannot leave this one.')+'</p>'+
+   (editingPerson?'<div class="pin-row"'+(editingPerson.kids?' hidden':'')+'><p>Profile PIN<span>'+(locked?'Set':'Not set')+'</span></p><button type="button" id="pin-set">'+(locked?'Change PIN':'Set PIN')+'</button>'+(locked?'<button type="button" id="pin-remove">Remove PIN</button>':'')+'</div>':'<p class="help">You can set a PIN after creating the profile.</p>')+
+   error+'<button type="button" id="retry-regions" hidden>Retry loading regions</button>'+
    '<button type="submit" class="primary wide" disabled>'+(editingPerson?'Save changes':'Create profile')+'</button></form></section>';
  }
+ const inKids=Boolean(snapshot.viewer.kidsLock);
  return '<section class="viewers chooser"><h3>'+(manage?'Manage profiles':'Who’s watching?')+'</h3><div class="profile-grid">'+
-  people.map(p=>'<button class="person" data-person="'+esc(p.id)+'">'+landscape(avatarIndex(p))+'<span>'+esc(p.name)+'</span></button>').join('')+
-  (people.length<10?'<button id="add-person" class="person">'+cinemaIcon('plus')+'<span>Add profile</span></button>':'')+'</div>'+
-  '<button id="manage-people">'+(manage?'Done':'Manage profiles')+'</button>'+error+
+  people.map(p=>'<button class="person" data-person="'+esc(p.id)+'">'+landscape(avatarIndex(p))+'<span>'+esc(p.name)+(personLabel(p)?'<small>'+personLabel(p)+'</small>':'')+'</span></button>').join('')+
+  (people.length<10&&!inKids?'<button id="add-person" class="person">'+cinemaIcon('plus')+'<span>Add profile</span></button>':'')+'</div>'+
+  (inKids?'<p class="help kids-note">Open another profile to manage profiles.</p>':'<button id="manage-people">'+(manage?'Done':'Manage profiles')+'</button>')+error+
   (!needsProfile()?'<button id="profile-usage">Data usage</button>':'')+'</section>';
 }
 function profileStep(mode,person=null){
@@ -430,6 +516,7 @@ function profileStep(mode,person=null){
 }
 function profileBack(){
  if(viewerBusy)return;
+ if(profileMode==='pin')return pinLeave();
  if(profileMode==='edit'){
   if(window.profileDirty()&&!confirm('Discard profile changes?'))return;
   profileStep(editingPerson?'manage':'choose');
@@ -439,18 +526,32 @@ function profileBack(){
 }
 window.profileDirty=()=>sheetKind==='cast'&&!!$('#viewer-form')?.dataset.edited;
 function bindPeople(){
+ if($('#pin-form'))return bindPin();
  const form=$('#viewer-form');
  if(!form){
-  for(const b of $$('.chooser [data-person]'))b.onclick=()=>profileMode==='manage'?
-    profileStep('edit',snapshot.viewer.profiles.find(p=>p.id===b.dataset.person)):switchViewer(null,b.dataset.person);
+  for(const b of $$('.chooser [data-person]'))b.onclick=()=>{
+   const person=snapshot.viewer.profiles.find(p=>p.id===b.dataset.person);
+   if(profileMode!=='manage')return switchViewer(null,person.id);
+   // A protected profile is opened with its PIN before it can be edited.
+   if(person.locked&&!person.open)pinStep('edit',person,'manage');else profileStep('edit',person);
+  };
   if($('#add-person'))$('#add-person').onclick=()=>profileStep('edit');
-  $('#manage-people').onclick=()=>profileStep(profileMode==='manage'?'choose':'manage');
+  if($('#manage-people'))$('#manage-people').onclick=()=>profileStep(profileMode==='manage'?'choose':'manage');
   if($('#profile-usage'))$('#profile-usage').onclick=()=>switchLibraryView('usage',{focus:false});
   return;
  }
  const field=$('#viewer-region'),retry=$('#retry-regions'),save=form.querySelector('[type=submit]');
  const dirty=()=>{form.dataset.edited='true';};
  form.oninput=dirty;form.onchange=dirty;
+ const kids=$('#kids-profile'),pinRow=form.querySelector('.pin-row');
+ kids.onchange=()=>{if(pinRow)pinRow.hidden=kids.checked;};
+ for(const [id,kind] of [['pin-set',editingPerson?.locked?'change':'set'],['pin-remove','remove']]){
+  const button=$('#'+id);
+  if(button)button.onclick=()=>{
+   if(window.profileDirty()&&!confirm('Discard profile changes?'))return;
+   pinStep(kind,editingPerson,'edit');
+  };
+ }
  async function loadRegions(){
   retry.hidden=true;$('#viewer-error').textContent='';
   if(!form.querySelector('.sk-region'))field.insertAdjacentHTML('beforebegin',cinemaSkeleton('region','Loading regions'));
@@ -471,16 +572,16 @@ function bindPeople(){
  form.onsubmit=e=>{
   e.preventDefault();
   if(!field.value||field.disabled)return;
-  void switchViewer({action:editingPerson?'rename':'create',name:$('#viewer-name').value,region:field.value,hideUnreleased:$('#hide-unreleased').checked,avatar:Number(form.elements.avatar.value)},editingPerson?.id);
+  void switchViewer({action:editingPerson?'rename':'create',name:$('#viewer-name').value,region:field.value,hideUnreleased:$('#hide-unreleased').checked,...(kids.disabled?{}:{kids:kids.checked}),avatar:Number(form.elements.avatar.value)},editingPerson?.id);
  };
 }
 function viewerHTML(){
- if(personalCinema())return profilePage();
- const people=snapshot.viewer.profiles.map(p=>'<button class="viewer-choice" data-person="'+esc(p.id)+'" aria-pressed="'+(p.id===cinemaViewer)+'"><span class="initial">'+esc(Array.from(p.name)[0].toUpperCase())+'</span>'+esc(p.name)+(p.id===cinemaViewer?'<img alt="" src="/icons/cinema-check.svg">':'')+'</button>').join('');
- return '<section class="viewers">'+people+regionHTML()+'<form id="viewer-form"><label for="viewer-name">New profile</label><div><input id="viewer-name" autocomplete="off" maxlength="24" required><button class="primary" type="submit">Create</button></div></form><button id="rename-viewer">Rename current profile</button><p class="help">Anyone with access to this remote can switch profiles.</p><p id="viewer-error" role="alert"></p></section>';
+ if(personalCinema()||profileMode==='pin')return profilePage();
+ const people=snapshot.viewer.profiles.map(p=>'<button class="viewer-choice" data-person="'+esc(p.id)+'" aria-pressed="'+(p.id===cinemaViewer)+'"><span class="initial">'+esc(Array.from(p.name)[0].toUpperCase())+'</span>'+esc(p.name)+(personLabel(p)?' <small>'+personLabel(p)+'</small>':'')+(p.id===cinemaViewer?'<img alt="" src="/icons/cinema-check.svg">':'')+'</button>').join('');
+ return '<section class="viewers">'+people+regionHTML()+'<form id="viewer-form"><label for="viewer-name">New profile</label><div><input id="viewer-name" autocomplete="off" maxlength="24" required><button class="primary" type="submit">Create</button></div></form><button id="rename-viewer">Rename current profile</button><p class="help">A profile with a PIN asks for it once on each device.</p><p id="viewer-error" role="alert"></p></section>';
 }
 function bindViewers(){
- if($(".chooser,.profile-editor")&&libraryUI.page==="profiles"&&personalCinema())return bindPeople();
+ if($(".chooser,.profile-editor")&&libraryUI.page==="profiles"&&(personalCinema()||profileMode==='pin'))return bindPeople();
  const form=$('#viewer-form');
  if(!form)return;
  if(personalCinema()&&!$('#profile-usage')){
@@ -496,6 +597,21 @@ function bindViewers(){
  form.onsubmit=e=>{e.preventDefault();void switchViewer({action:form.dataset.rename?'rename':'create',name:field.value});};
  for(const button of $$('.viewer-choice'))button.onclick=()=>switchViewer(null,button.dataset.person);
 }
+// Everything a newly opened profile resets in this browser.
+function applyViewer(data){
+ historyFilter='all';cancelTyping();chosenHere=true;storage.set('cinema-profile-confirmed',data.viewer.id);profileMode='choose';editingPerson=null;
+ viewerEpoch++;
+ cinemaViewer=data.viewer.id;storage.set('cinema-viewer',cinemaViewer);
+ snapshot.viewer=data.viewer;snapshot.library.revision=data.revision;
+ invalidateSuggestions();savedGuide=null;homeList=null;libraryUI.service=personalCinema()?'netflix':'all';libraryUI.network=false;libraryUI.genre=0;libraryUI.expanded=false;selectedPick='';
+ Object.assign(libraryUI,{entries:data.entries,watchlist:data.watchlist,revision:data.revision,viewerRevision:data.viewer.revision,
+   key:null,entryReturn:null,confirm:null,historyLimit:30,historyFailed:false,error:data.warning||'',loading:false,discovery:null});
+ updateHistoryProfile(data.entries);libraryUI.version++;
+ Object.assign(catalogUI,{draft:'',query:'',searched:false,results:[],selected:null,busy:false,error:'',detailError:'',signature:''});
+ catalogUI.searchSequence++;catalogUI.detailSequence++;catalogUI.episodeSequence++;
+ viewerBusy=false;switchLibraryView('browse',{focus:false});
+ $('#viewer-picker')?.focus({preventScroll:true});
+}
 async function switchViewer(change,id){
  if(viewerBusy||libraryUI.manageBusy)return;
  viewerBusy=true;
@@ -503,25 +619,19 @@ async function switchViewer(change,id){
  const panel=$('.viewers');
  panel.inert=true;
  try{
-  const data=change?await request('library/profile',change,new AbortController(),id||cinemaViewer):await request('library',undefined,new AbortController(),id);
-  if(personalCinema()&&change?.action==='rename'){
+  // Opening a profile goes through the helper, which asks for a PIN when one is needed.
+  const data=change?await request('library/profile',change,new AbortController(),id||cinemaViewer):await request('library/unlock',{},new AbortController(),id);
+  if(personalCinema()&&(change?.action==='rename'||change?.kids)){
    snapshot.viewer.profiles=data.viewer.profiles;
-   if(id===cinemaViewer){snapshot.viewer=data.viewer;invalidateSuggestions();homeList=null;}
+   if(id===cinemaViewer){snapshot.viewer=data.viewer;invalidateSuggestions();homeList=null;libraryUI.discovery=null;void loadHistory();}
    viewerBusy=false;profileStep('choose');return;
   }
-  historyFilter='all';cancelTyping();chosenHere=true;storage.set('cinema-profile-confirmed',data.viewer.id);profileMode='choose';editingPerson=null;
-  viewerEpoch++;
-  cinemaViewer=data.viewer.id;storage.set('cinema-viewer',cinemaViewer);
-  snapshot.viewer=data.viewer;snapshot.library.revision=data.revision;
-  invalidateSuggestions();savedGuide=null;homeList=null;libraryUI.service=personalCinema()?'netflix':'all';libraryUI.network=false;libraryUI.genre=0;libraryUI.expanded=false;selectedPick='';
-  Object.assign(libraryUI,{entries:data.entries,watchlist:data.watchlist,revision:data.revision,viewerRevision:data.viewer.revision,
-    key:null,entryReturn:null,confirm:null,historyLimit:30,historyFailed:false,error:data.warning||'',loading:false});
-  updateHistoryProfile(data.entries);libraryUI.version++;
-  Object.assign(catalogUI,{draft:'',query:'',searched:false,results:[],selected:null,busy:false,error:'',detailError:'',signature:''});
-  catalogUI.searchSequence++;catalogUI.detailSequence++;catalogUI.episodeSequence++;
-  viewerBusy=false;switchLibraryView('browse',{focus:false});
-  $('#viewer-picker')?.focus({preventScroll:true});
- }catch(e){panel.querySelector('#viewer-error').textContent=e.message;}
+  applyViewer(data);
+ }catch(e){
+  const person=!change&&e.detail?.locked?snapshot.viewer.profiles.find(p=>p.id===id):null;
+  if(person){viewerBusy=false;panel.inert=false;pinStep(e.detail.locked==='kids'?'leave':'unlock',person,'choose',e.detail.wait||0);return;}
+  panel.querySelector('#viewer-error').textContent=e.message;
+ }
  finally{panel.inert=false;viewerBusy=false;}
 }
 function updateViewerButton(visible){

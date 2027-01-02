@@ -15,6 +15,7 @@ const services=new Map([['netflix','8'],['prime','9|119'],['disney','337'],['app
 const networks=new Map([['netflix','213'],['prime','1024'],['disney','2739'],['apple','2552']]);
 const studios=new Map([['netflix','Netflix'],['prime','Amazon MGM Studios'],['disney','Walt Disney Pictures'],['apple','Apple Studios']]);
 const kinds=['tv','movie'];
+const screen=(guard,items)=>guard?guard(items):items;
 const day=value=>typeof value==='string'&&/^\d{4}-\d\d-\d\d(?:T|$)/.test(value)&&Number.isFinite(Date.parse(value))?value.slice(0,10):'';
 export function releaseInfo(data,region,listed=false,today=new Date().toISOString().slice(0,10)){
  const dates=data?.results?.find?.(row=>row?.iso_3166_1===region)?.release_dates;
@@ -90,13 +91,14 @@ export class CinemaDatabase{
   clearTimeout(timer);done=true;
   return hide?items.filter(i=>!i.release||i.release.status==='Digital available'):items;
  }
- async search({query,type='all'},region=this.region,hide=false){
+ // guard, when given, is a kids profile's filter: it keeps only the titles that profile may see.
+ async search({query,type='all'},region=this.region,hide=false,guard=null){
   if(type!=='all'&&!kinds.includes(type))throw new RemoteError('Choose movies or series.');
   query=searchQuery(query);
   const data=await this.get('search/'+(type==='all'?'multi':type),{query,include_adult:false});
-  return {query,type,source:'tmdb',results:await this.releases(this.items(data.results,type==='all'?null:type),region,hide)};
+  return {query,type,source:'tmdb',results:await this.releases(await screen(guard,this.items(data.results,type==='all'?null:type)),region,hide)};
  }
- async browse({type='all',service='all',page=1,network=false,genre=0},history,region=this.region,hide=false){
+ async browse({type='all',service='all',page=1,network=false,genre=0},history,region=this.region,hide=false,guard=null){
   if(!Number.isInteger(page)||page<1||page>500||!['all',...kinds].includes(type))throw new RemoteError('Choose a valid page and title type.');
   if(service!=='all'&&!services.has(service))throw new RemoteError('Choose a streaming service.');
   if(network&&!networks.has(service))throw new RemoteError('Choose a series network.');
@@ -114,15 +116,17 @@ export class CinemaDatabase{
   if(!Number.isSafeInteger(genre)||genre<0||genre>99999)throw new RemoteError('Choose a valid genre.');
   if(genre)filters.with_genres=genre;
   const pages=await Promise.all((network&&type!=='movie'?['tv']:type==='all'?kinds:[type]).map(async kind=>{
-   const data=await this.get('discover/'+kind,{...filters,sort_by:'popularity.desc',include_adult:false,page});
+   // A kids profile asks TMDB for likely matches first, so a page is not mostly hidden. Each title is still checked by the guard.
+   const young=!guard?{}:kind==='movie'?{certification_country:'US','certification.lte':'PG'}:genre?{}:{with_genres:'10762|10751|16'};
+   const data=await this.get('discover/'+kind,{...filters,...young,sort_by:'popularity.desc',include_adult:false,page});
    return {items:this.items(data.results,kind),more:page<Math.min(500,data.total_pages)};
   }));
   let popular=pages.length===1?pages[0].items:Array.from({length:20},(_,i)=>pages.map(p=>p.items[i]).filter(Boolean)).flat();
-  popular=await this.releases(popular,region,hide);
+  popular=await this.releases(await screen(guard,popular),region,hide);
   const picks=page===1?recommend(popular,history):{items:[],basis:0};
   return {page,more:pages.some(p=>p.more),popular,recent:[],recommended:picks.items,recommendationBasis:picks.basis};
  }
- async related(input,region=this.region,hide=false,bundle=null){
+ async related(input,region=this.region,hide=false,bundle=null,guard=null){
   const ref=catalogRef(input.id,{source:'tmdb',type:input.type});
   const base=ref.type+'/'+ref.id+'/';
   const people=async()=>{
@@ -154,9 +158,9 @@ export class CinemaDatabase{
   };
   const [cast,titles]=await Promise.allSettled([people(),suggestions()]);
   if(cast.status==='rejected'&&titles.status==='rejected')throw cast.reason;
-  return {cast:cast.value||[],titles:await this.releases(titles.value||[],region,hide,bundle&&!hide?120:850)};
+  return {cast:cast.value||[],titles:await this.releases(await screen(guard,titles.value||[]),region,hide,bundle&&!hide?120:850)};
  }
- async details(input,region=this.region,hide=false){
+ async details(input,region=this.region,hide=false,guard=null){
   const ref=catalogRef(input.id,{source:'tmdb',type:input.type});
   const path=ref.type+'/'+ref.id;
   const base=ref.type==='movie'?'videos,release_dates':'videos';
@@ -177,7 +181,7 @@ export class CinemaDatabase{
    // Never hold the title open for missing extras or slow regional release checks.
    if(data.credits||data.aggregate_credits||data.recommendations){
     let timer;
-    const related=await Promise.race([this.related(input,region,hide,data).catch(()=>null),
+    const related=await Promise.race([this.related(input,region,hide,data,guard).catch(()=>null),
      new Promise(resolve=>{timer=setTimeout(resolve,150,null);})]);
     clearTimeout(timer);
     if(related)extras.related=related;

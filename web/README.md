@@ -90,7 +90,32 @@ Catalogs, poster images, online subtitle search, and streaming sources depend on
 
 Open Cinema and choose a profile. Tap the profile avatar to create, edit or switch profiles. Each browser remembers its selection. The first profile, **Home**, keeps your existing watch history. Saved titles appear in **My list**. Clearing history keeps the watchlist. A playback session records progress for the profile that started it.
 
-Profiles are for a trusted household. Anyone with remote access can switch profiles without a PIN. The TV, active playback, playback controls and data usage remain shared.
+Profiles are for a trusted household. A profile without a PIN can be opened by anyone with remote access. The TV, active playback, playback controls and data usage remain shared by every profile.
+
+### Profile PINs
+
+To protect a profile, choose **Manage profiles**, open the profile and choose **Set PIN**. A PIN is 4 digits. Each phone or browser is asked for it the first time it opens that profile and is remembered after that. Changing or removing a PIN asks for the current one, and changing it makes every other device enter the new PIN.
+
+The helper enforces the PIN. A device that has not entered it gets no history, list, catalogue or playback start for that profile, whatever the app shows. The helper keeps a salted scrypt hash in `cinema-profiles.json` and never stores or sends the PIN. After five wrong PINs the profile makes everyone wait 30 seconds, and each further wrong PIN doubles the wait, up to an hour. The app shows how long is left. A PIN protects one profile's Cinema data. It does not lock the TV remote.
+
+### Kids profiles
+
+Turn on **Kids profile** when you create or edit a profile. The chooser labels it **Kids**. A kids profile shows only titles rated PG or lower: G and PG films, and TV-Y, TV-Y7, TV-G and TV-PG series in the United States, or the matching ratings from the profile's own region, the United Kingdom, Canada, Australia, Ireland, New Zealand or Germany. The profile's region decides when it has rated the title. A title with no rating in any of these countries is hidden.
+
+The helper applies this to Discover, Services, search, related titles, title pages, episodes, My list, history and playback. It refuses to start a blocked title and refuses pasted video links on a kids profile. Videos sent from the device itself still play. A phone in a kids profile gets new episode alerts only for series that profile may see. Ratings come from TMDB, so a kids profile needs the TMDB catalogue below and shows nothing without it. The helper caches ratings in `kids-ratings.json`.
+
+A kids profile has no PIN of its own. Once a phone opens a kids profile, it needs a PIN to open any other profile and cannot create or edit profiles. It asks for the other profile's PIN, or for the PIN of any profile when the one being opened has none. Set a PIN on at least one other profile, or a child can leave freely. Give every adult profile its own PIN for the strongest protection.
+
+### Forgotten PIN
+
+Only the person who runs the helper can clear a PIN. On the computer or Pixel that runs it, open a terminal in the helper's folder (`web` on Windows, `~/pixel-tv/app` in Termux on a Pixel) and run:
+
+```sh
+node clear-profile-pin.mjs
+node clear-profile-pin.mjs "Profile name"
+```
+
+The first command lists the profiles. The second removes that profile's PIN and ends any wait. It works while the helper is running. On a Pixel, set `SWITKOBO_DATA_DIR` to the helper data folder first (`~/pixel-tv/data`). History and lists are kept. There is no email or online recovery.
 
 ### Optional TMDB catalogue
 
@@ -109,7 +134,7 @@ The helper asks TMDB about saved series about four times a day and never while s
 
 ## Private data
 
-The helper stores pairing, access credentials, certificates, playback history, and logs under `%LOCALAPPDATA%\SwitkoboRemote`. `SWITKOBO_DATA_DIR` can override that path. Keep the private QR, link, environment file, and helper data out of Git and public reports.
+The helper stores pairing, access credentials, certificates, playback history, profile PIN hashes, and logs under `%LOCALAPPDATA%\SwitkoboRemote`. `SWITKOBO_DATA_DIR` can override that path. Keep the private QR, link, environment file, and helper data out of Git and public reports.
 
 The PC connection page is available only from the PC. The default local ports are 48765 for HTTP and 48766 for HTTPS. Keep them on the home network and do not forward them to the internet. The helper pins the TV’s certificate after pairing. If a previously paired TV presents a different certificate, verify the device before resetting its pairing.
 
